@@ -5,6 +5,8 @@ name: Niche chocolate
 #
 # Secrets (Settings → Secrets and variables → Actions):
 #   STORES_A         store list, one per line: "address | name"  (never stored in this repo)
+#                    Chocolate: if the private data repo has stores/choco.txt, that file wins
+#                    (so the list can be edited without touching secrets).
 #   NICHE_A          market code, e.g. pl-equip
 #   (data goes to <owner>/storewatch-data; another repo: Actions variable DATA_REPO)
 #   DATA_TOKEN       fine-grained token: Contents read/write on DATA_REPO only
@@ -77,13 +79,15 @@ jobs:
       - name: Collect (output stays private)
         if: steps.check.outputs.ok == 'true'
         env:
-          NICHE_STORES: ${{ secrets.STORES_CHOCO }}   # per niche
+          STORES_SECRET: ${{ secrets.STORES_CHOCO }}  # per niche (fallback)
           NICHE: ${{ secrets.NICHE_CHOCO }}           # per niche
           DATA_DIR: data
           DB_DIR: db-out
         run: |
           mkdir -p db-out
           if [ -f db/storewatch.db.gz ]; then cp db/storewatch.db.gz db-out/; fi
+          if [ -s data/stores/choco.txt ]; then NICHE_STORES="$(cat data/stores/choco.txt)"; else NICHE_STORES="$STORES_SECRET"; fi
+          export NICHE_STORES
           bash niche/run.sh
 
       - name: Save to private repository
