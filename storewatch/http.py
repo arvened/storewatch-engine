@@ -13,6 +13,8 @@ from __future__ import annotations
 import gzip
 import time
 import urllib.error
+import http.client
+import urllib.parse
 import urllib.request
 import urllib.robotparser
 from dataclasses import dataclass, field
@@ -40,6 +42,10 @@ HttpGet = Callable[[str, dict[str, str], float], HttpResponse]
 
 def urllib_get(url: str, headers: dict[str, str], timeout: float) -> HttpResponse:
     """Default HTTP GET using only the standard library."""
+    # Shops sometimes link to pages with spaces or other unsafe characters
+    # ("/fr/plan du site"); percent-encode them instead of crashing the run.
+    if any(c.isspace() or ord(c) > 126 for c in url):
+        url = urllib.parse.quote(url, safe=":/?#[]@!$&'()*+,;=%~")
     req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -106,6 +112,8 @@ class HttpClient:
             self.requests += 1
             try:
                 resp = self.http_get(url, self._headers(accept), self.timeout)
+            except (http.client.InvalidURL, ValueError) as e:
+                raise FetchError(f"bad url {url!r}: {e}") from e
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 if attempt >= self.retries:
                     raise FetchError(f"network error for {url}: {e}") from e
