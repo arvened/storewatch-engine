@@ -42,6 +42,7 @@ jobs:
         run: |
           set -e
           [ -n "$ACC" ] && export CLOUDFLARE_ACCOUNT_ID="$ACC"
-          npx --yes wrangler@4 deploy
+          rc=0; npx --yes wrangler@4 deploy || rc=$?
+          # set the read token even if only the custom domain failed (worker itself is uploaded)
           printf '%s' "$FEEDS_READ_TOKEN" | npx --yes wrangler@4 secret put GITHUB_TOKEN
-          echo "deployed"
+          [ "$rc" = 0 ] && echo "deployed" || { echo "::error::custom domain not attached (see log above)"; exit "$rc"; }
