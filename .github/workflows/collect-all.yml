@@ -1,0 +1,269 @@
+name: Collect all niches
+
+# ONE process for all niches (replaces the per-niche copies niche-*.yml, 01.12.2026).
+# The list of niches lives in the PRIVATE data repo: niches.json (registry).
+# Every enabled entry is collected one after another (they share one database branch),
+# then one summary table is written to the private repo: status/latest.md.
+# Add a niche or country: one line in niches.json + a store file in stores/. No code change.
+#
+# This repository is public, so its logs are public: the matrix holds only positions,
+# each job reads its own entry from the private registry and masks its code, and run.sh
+# keeps addresses, products and prices out of the log.
+#
+# Coffee is collected by coffee-markets.yml (own private code and database); its usage.csv
+# is read for the summary.
+on:
+  schedule:
+    - cron: "7 2 * * *"      # 02:07 UTC daily; all niches in a row take ~12 h
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "optional: collect only these codes (space separated), empty = all enabled"
+        default: ""
+      mode:
+        description: "run = daily collection, check = only test every store"
+        type: choice
+        options: [run, check]
+        default: run
+
+permissions:
+  contents: read
+
+concurrency:
+  group: niche-engine            # one database branch: never two runs at once
+  cancel-in-progress: false
+
+env:
+  DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      any: ${{ steps.plan.outputs.any }}
+    steps:
+      - name: Get registry
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+          sparse-checkout: niches.json
+          sparse-checkout-cone-mode: false
+      - id: plan
+        env:
+          ONLY: ${{ github.event.inputs.only }}
+        run: |
+          ONLY=$(printf '%s' "$ONLY" | tr '[:upper:]' '[:lower:]')
+          # Only positions go into the matrix (public); the job reads its own entry privately.
+          M=$(jq -c --arg only "$ONLY" '
+                [.niches | to_entries[] | select(.value.on != false) | .value.id as $id
+                 | select($only == "" or (($only | split(" ")) | index($id))) | .key]' data/niches.json)
+          N=$(echo "$M" | jq length)
+          echo "entries: $N"
+          echo "matrix=$M" >> "$GITHUB_OUTPUT"
+          if [ "$N" -gt 0 ]; then echo "any=true" >> "$GITHUB_OUTPUT"; fi
+
+  collect:
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    name: niche ${{ matrix.i }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      max-parallel: 1              # one after another: shared database branch
+      fail-fast: false
+      matrix:
+        i: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      STOREWATCH_DELAY: "0.5"
+      STOREWATCH_WORKERS: "6"
+      GTIN_FILL_PER_STORE: "150"
+      EBAY_MAX_CALLS: "1500"
+    steps:
+      - name: Get engine
+        uses: actions/checkout@v4
+
+      - name: Get private data
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+          persist-credentials: true
+
+      - name: Get private database
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          ref: db
+          path: db
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Read entry and store list (private)
+        id: list
+        env:
+          I: ${{ matrix.i }}
+          STORES_A: ${{ secrets.STORES_A }}
+          STORES_R: ${{ secrets.STORES_R }}
+          STORES_D: ${{ secrets.STORES_D }}
+          STORES_CHOCO: ${{ secrets.STORES_CHOCO }}
+          STORES_TEA: ${{ secrets.STORES_TEA }}
+          STORES_P_PL: ${{ secrets.STORES_P_PL }}
+          STORES_P_DE: ${{ secrets.STORES_P_DE }}
+          STORES_P_FR: ${{ secrets.STORES_P_FR }}
+          STORES_P_IT: ${{ secrets.STORES_P_IT }}
+          STORES_P_ES: ${{ secrets.STORES_P_ES }}
+        run: |
+          E=$(jq -c ".niches[$I]" data/niches.json)
+          get() { echo "$E" | jq -r "$1 // empty"; }
+          ID=$(get .id); echo "::add-mask::$ID"
+          F=$(get .stores); SEC=$(get .secret)
+          {
+            echo "NICHE=$ID"
+            echo "STOREWATCH_MAX_PAGES=$(get .pages)"
+            echo "LIMIT_MIN=$(get .minutes)"
+            [ "$(get .gtin)" = "true" ] && echo "GTIN_COMPARE=1"
+            [ "$(get .recall)" = "true" ] && echo "RECALL=1"
+          } >> "$GITHUB_ENV"
+          if [ -n "$F" ] && [ -s "data/$F" ]; then cp "data/$F" "$RUNNER_TEMP/stores.txt"
+          elif [ -n "$SEC" ] && [ -n "${!SEC:-}" ]; then printf '%s\n' "${!SEC}" > "$RUNNER_TEMP/stores.txt"
+          else echo "no store list - skipped"; exit 0; fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check stores (output stays private)
+        if: steps.list.outputs.ok == 'true' && github.event.inputs.mode == 'check'
+        run: |
+          mkdir -p data/logs
+          LOG="data/logs/$(date -u +%F)-$NICHE-check.log"
+          ok=0; bad=0
+          while IFS= read -r line; do
+            line=${line%%#*}; url=$(echo "${line%%|*}" | tr -d '[:space:]')
+            [ -z "$url" ] && continue
+            host=${url#*://}; host=${host%%/*}; echo "::add-mask::$host"
+            echo "== $url" >> "$LOG"
+            if timeout 120 python -m storewatch check "$url" >> "$LOG" 2>&1; then ok=$((ok+1)); else bad=$((bad+1)); fi
+          done < "$RUNNER_TEMP/stores.txt"
+          echo "check finished: ok=$ok bad=$bad (details in the private repository, logs/)"
+
+      - name: Collect (output stays private)
+        if: steps.list.outputs.ok == 'true' && github.event.inputs.mode != 'check'
+        env:
+          DATA_DIR: data
+          DB_DIR: db-out
+          EBAY_CLIENT_ID: ${{ secrets.EBAY_CLIENT_ID }}
+          EBAY_CLIENT_SECRET: ${{ secrets.EBAY_CLIENT_SECRET }}
+        run: |
+          mkdir -p db-out
+          if [ -f db/storewatch.db.gz ]; then cp db/storewatch.db.gz db-out/; fi
+          NICHE_STORES="$(cat "$RUNNER_TEMP/stores.txt")"
+          export NICHE_STORES
+          # time limit from the registry; stop early so Save still runs
+          timeout --kill-after=60 "$(( ${LIMIT_MIN:-60} * 60 ))" bash niche/run.sh || echo "run ended: $?"
+
+      - name: Recall check (output stays private)
+        if: steps.list.outputs.ok == 'true' && env.RECALL == '1' && github.event.inputs.mode != 'check'
+        env:
+          DATA_DIR: data
+        run: |
+          [ -f db-out/storewatch.db.gz ] || { echo "no database yet"; exit 0; }
+          export STOREWATCH_DB="$RUNNER_TEMP/recall.db"
+          gunzip -c db-out/storewatch.db.gz > "$STOREWATCH_DB"
+          python -m storewatch export --market "$NICHE" --gtin --csv "$RUNNER_TEMP/cat.csv" > /dev/null
+          mkdir -p "$DATA_DIR/reports/$NICHE"
+          python niche/recall_check.py "$RUNNER_TEMP/cat.csv" "$DATA_DIR/reports/$NICHE/recall-$(date -u +%F).md"
+          cp "$DATA_DIR/reports/$NICHE/recall-$(date -u +%F).md" "$DATA_DIR/reports/$NICHE/recall-latest.md"
+
+      - name: Save to private repository
+        if: always() && steps.list.outputs.ok == 'true'
+        env:
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+        run: bash niche/save.sh
+
+  clients:
+    needs: collect
+    if: always() && github.event.inputs.only == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      STOREWATCH_DELAY: "0.5"
+      STOREWATCH_MAX_PAGES: "300"
+      GTIN_FILL_PER_STORE: "150"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+          persist-credentials: true
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          ref: db
+          path: db
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Collect for clients (output stays private)
+        env:
+          DATA_DIR: data
+          DB_DIR: db-out
+        run: |
+          mkdir -p db-out
+          if [ -f db/storewatch.db.gz ]; then cp db/storewatch.db.gz db-out/; fi
+          bash niche/clients.sh
+      - name: Save to private repository
+        if: always()
+        env:
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+        run: bash niche/save.sh
+
+  summary:
+    needs: [collect, clients]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+          persist-credentials: true
+      - name: Coffee usage (separate private repo)
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          repository: ${{ github.repository_owner }}/Storewatch
+          token: ${{ secrets.DATA_TOKEN }}
+          ref: data
+          path: coffee
+          sparse-checkout: usage.csv
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: One summary for all niches (private)
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python niche/status.py --registry data/niches.json --usage data/usage.csv \
+            --coffee-usage coffee/usage.csv --out data/status/latest.md --telegram
+          cp data/status/latest.md "data/status/$(date -u +%F).md"
+      - name: Save summary
+        env:
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+          NO_DB: "1"
+        run: bash niche/save.sh

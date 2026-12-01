@@ -7,7 +7,10 @@ discounts, stock, new and removed products. Respects robots.txt.
 This repository holds **code only** — no store lists, no prices, no reports.
 
 ## How a niche runs
-- `.github/workflows/niche.yml` — daily run of one niche (copy the file for each new niche).
+- `.github/workflows/collect-all.yml` — ONE daily process for all niches. The list of niches is the
+  registry `niches.json` in the private data repo; a new niche or country = one line there plus a
+  store file, no code change. Ends with one summary for all niches (`status/latest.md`, private).
+  Manual run: `only` = some codes, `mode=check` = only test every store.
 - Store list comes from a secret (`STORES_A`), never from a file in this repo.
 - All output (reports, price history, logs, database) is written to a **private** data
   repository (`<owner>/storewatch-data`, via the `DATA_TOKEN` secret). The public log shows only
