@@ -71,7 +71,7 @@ jobs:
     if: needs.plan.outputs.any == 'true'
     name: niche ${{ matrix.i }}
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     strategy:
       max-parallel: 1              # one after another: shared database branch
       fail-fast: false
