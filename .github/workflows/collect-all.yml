@@ -189,7 +189,7 @@ jobs:
 
   clients:
     needs: collect
-    if: always() && github.event.inputs.only == ''
+    if: ${{ !cancelled() && github.event.inputs.only == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -230,7 +230,7 @@ jobs:
 
   summary:
     needs: [collect, clients]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
