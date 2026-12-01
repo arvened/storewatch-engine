@@ -18,6 +18,7 @@ import csv
 import datetime as dt
 import json
 import os
+import re
 import sys
 from collections import defaultdict
 
@@ -51,7 +52,7 @@ def build(registry, usage, days, today, coffee=None):
     ok_today, missing = 0, []
     entries = [e for e in registry.get("niches", []) if e.get("on", True)]
     coffee = coffee or {}
-    extra = sorted(m for m in coffee if m != "market")
+    extra = sorted(m for m in coffee if re.fullmatch(r"[a-z0-9_-]+", m) and m != "market")
     for e in entries + [{"id": m, "niche": "coffee", "_coffee": True} for m in extra]:
         m = e["id"]
         days_m = (coffee if e.get("_coffee") else usage).get(m, {})
