@@ -46,6 +46,16 @@ class Compare(unittest.TestCase):
         self.assertEqual(cmp.store_currency("Shop (UK)", "https://shop.com"), "GBP")
         self.assertEqual(cmp.store_currency("Shop", "https://shop.co.uk"), "GBP")
         self.assertEqual(cmp.store_currency("Shop (DE)", "https://shop.de"), "EUR")
+        self.assertEqual(cmp.store_currency("zooplus PL", "https://www.zooplus.pl"), "PLN")
+        self.assertEqual(cmp.store_currency("Shop (PL)", "https://shop.com"), "PLN")
+        self.assertEqual(cmp.store_currency("Shop", "https://shop.cz/kava"), "CZK")
+        self.assertEqual(cmp.store_currency("Shop", "https://shop.com"), "EUR")
+        self.assertEqual(cmp.store_currency("Shop", "https://shop.fr"), "EUR")
+
+    def test_pln_converted(self):
+        items = {"1": {"title": "A", "offers": {"PL": (43.0, "PLN"), "DE": (12.0, "EUR")}}}
+        rows = cmp.compare(items, {"EUR": 1.0, "PLN": 4.3})   # 43 PLN = 10 EUR
+        self.assertEqual((rows[0]["min_seller"], rows[0]["min_eur"], rows[0]["max_eur"]), ("PL", 10.0, 12.0))
 
     def test_saving_and_guards(self):
         items = {
