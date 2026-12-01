@@ -1,0 +1,140 @@
+name: Niche COS
+
+# Niche COS (cosmetics, online shops PL, DE, FR, IT, ES; no marketplaces).
+# One job per country, one after another (each job has its own limit).
+# Store lists: files stores/cosmetics-<cc>.txt in the private data repo.
+# Manual run with mode=check: only `storewatch check` for every store; result goes to the
+# private repo (logs/<day>-cosmetics-<cc>-check.log). The public log shows only counts.
+#
+# Time slot: 03:17 UTC, the only free gap in the shared queue (pet ends ~03:10, coffee 04:47).
+# 5 countries x ~17 min fit before coffee. No backup crons: a second pending run in the
+# shared concurrency group would cancel another niche's pending run.
+#
+# This repository is public, so its logs are public. run.sh keeps every address,
+# product and price out of the log; everything goes to the private DATA_REPO.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "run = daily collection, check = only test every store"
+        type: choice
+        options: [run, check]
+        default: run
+
+permissions:
+  contents: read
+
+concurrency:
+  group: niche-engine            # all niches share one db branch: never run two at once
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      max-parallel: 1            # countries one after another: they share the db branch
+      fail-fast: false
+      matrix:
+        cc: [pl, de, fr, it, es]
+    env:
+      DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+      STOREWATCH_DELAY: "0.5"
+      STOREWATCH_MAX_PAGES: "200"
+      STOREWATCH_WORKERS: "6"
+      NICHE: cosmetics-${{ matrix.cc }}
+    steps:
+      - name: Secrets present?
+        id: check
+        env:
+          T: ${{ secrets.DATA_TOKEN }}
+        run: |
+          if [ -n "$T" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::Secrets not set yet - nothing to do."; fi
+
+      - name: Get engine
+        if: steps.check.outputs.ok == 'true'
+        uses: actions/checkout@v4
+
+      - name: Get private data
+        if: steps.check.outputs.ok == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+          persist-credentials: true
+
+      - name: Get private database
+        if: steps.check.outputs.ok == 'true'
+        uses: actions/checkout@v4
+        continue-on-error: true            # first run: branch "db" does not exist yet
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          ref: db
+          path: db
+
+      - if: steps.check.outputs.ok == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check stores (output stays private)
+        if: steps.check.outputs.ok == 'true' && github.event.inputs.mode == 'check'
+        run: |
+          F="data/stores/$NICHE.txt"
+          [ -s "$F" ] || { echo "no store list for this country"; exit 0; }
+          mkdir -p data/logs
+          LOG="data/logs/$(date -u +%F)-$NICHE-check.log"
+          ok=0; bad=0
+          while IFS= read -r line; do
+            line=${line%%#*}; url=$(echo "${line%%|*}" | tr -d '[:space:]')
+            [ -z "$url" ] && continue
+            host=${url#*://}; host=${host%%/*}; echo "::add-mask::$host"
+            echo "== $url" >> "$LOG"
+            if timeout 120 python -m storewatch check "$url" >> "$LOG" 2>&1; then ok=$((ok+1)); else bad=$((bad+1)); fi
+          done < "$F"
+          echo "check finished: ok=$ok bad=$bad (details in the private repository, logs/)"
+
+      - name: Collect (output stays private)
+        timeout-minutes: 13              # stop early so Save still runs and coffee keeps its slot
+        if: steps.check.outputs.ok == 'true' && github.event.inputs.mode != 'check'
+        env:
+          DATA_DIR: data
+          DB_DIR: db-out
+        run: |
+          F="data/stores/$NICHE.txt"
+          [ -s "$F" ] || { echo "no store list for this country"; exit 0; }
+          mkdir -p db-out
+          if [ -f db/storewatch.db.gz ]; then cp db/storewatch.db.gz db-out/; fi
+          NICHE_STORES="$(cat "$F")"
+          export NICHE_STORES
+          bash niche/run.sh
+
+      - name: Save to private repository
+        if: always() && steps.check.outputs.ok == 'true'
+        env:
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+        run: |
+          set -e
+          git config --global user.name "storewatch-bot"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cd data
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -q -m "Niche data $(date -u +%FT%H:%MZ)"
+            for i in 1 2 3; do git push -q origin HEAD && break; git pull -q --rebase; done
+          fi
+          cd ..
+          # Database: one commit on branch "db", overwritten every run (repository does not grow).
+          if [ -f db-out/storewatch.db.gz ]; then
+            cd db-out
+            git init -q -b db
+            git add storewatch.db.gz
+            git commit -q -m "db $(date -u +%F)"
+            git push -q -f "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git" db > /dev/null 2>&1
+          fi
+          echo "saved"
