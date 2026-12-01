@@ -1,8 +1,8 @@
 """"One product — different prices": the same barcode (EAN/GTIN) in several shops (and on eBay).
 
-Prices are compared in EUR. A shop's currency is GBP when its host ends with .uk or its name in the
-store list carries "(UK)"; otherwise EUR. GBP is converted at the latest ECB reference rate; without
-the rate, non-EUR offers are left out. Only in-stock offers count. A pair where one price is more
+Prices are compared in EUR. A shop's currency comes from its host's country domain (.pl -> PLN,
+.uk -> GBP, .cz -> CZK, ...) or a country tag in its store-list name ("(PL)", "(UK)"); otherwise EUR.
+Non-EUR prices are converted at the latest ECB reference rate; without the rate, they are left out. Only in-stock offers count. A pair where one price is more
 than 3x the other is ignored (usually a multipack or a wrong currency).
 """
 
@@ -20,9 +20,20 @@ from .storage import Storage
 MAX_RATIO = 3.0
 
 
+# Country domain / store-list tag -> currency, for EU and nearby countries that do not use the euro.
+NON_EUR = {"uk": "GBP", "pl": "PLN", "cz": "CZK", "hu": "HUF", "ro": "RON", "bg": "BGN", "se": "SEK",
+           "dk": "DKK", "no": "NOK", "ch": "CHF"}
+
+
 def store_currency(name: str, url: str) -> str:
-    host = url.split("://", 1)[-1].split("/", 1)[0].lower()
-    return "GBP" if host.endswith(".uk") or "(UK)" in (name or "") else "EUR"
+    host = url.split("://", 1)[-1].split("/", 1)[0].lower().split(":", 1)[0]
+    tld = host.rsplit(".", 1)[-1]
+    if tld in NON_EUR:
+        return NON_EUR[tld]
+    for cc, cur in NON_EUR.items():
+        if f"({cc.upper()})" in (name or ""):
+            return cur
+    return "EUR"
 
 
 def eur_rates(http_get=urllib_get) -> dict[str, float]:
