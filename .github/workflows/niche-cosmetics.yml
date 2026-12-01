@@ -27,7 +27,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: niche-engine            # all niches share one db branch: never run two at once
+  # all niches share one db branch: never run two at once.
+  # mode=check does not touch the db, so it has its own queue and is not bumped by other niches.
+  group: ${{ github.event.inputs.mode == 'check' && 'cosmetics-check' || 'niche-engine' }}
   cancel-in-progress: false
 
 jobs:
