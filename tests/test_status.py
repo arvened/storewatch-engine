@@ -15,4 +15,4 @@ def test_summary_marks_fresh_and_missing():
     md, ok, total, missing = status.build(reg, usage, 3, dt.date(2026, 12, 1), coffee)
     assert (ok, total, missing) == (2, 3, ["b"])
     assert "| x | a | — | — | ✅ | 3 | 10 | 1 |" in md
-    assert "off" not in md
+    assert "| off |" not in md
