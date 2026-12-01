@@ -1,0 +1,10 @@
+# Deployed by .github/workflows/wellness-page.yml (no secrets here).
+# Public 18+ price page (decision 01.12.2026: public, own subdomain, age gate, no images).
+name = "eupriceindex-wellness"
+main = "page-worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+routes = [{ pattern = "adult.eupriceindex.com", custom_domain = true }]
+
+[vars]
+PAGE_DIR = "pages/eu-adult"
