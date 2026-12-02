@@ -72,7 +72,7 @@ jobs:
     if: needs.plan.outputs.any == 'true'
     name: niche ${{ matrix.i }}
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 360
     strategy:
       max-parallel: 6              # each niche has its own database branch (db-<id>), so niches run side by side
       fail-fast: false
@@ -171,7 +171,7 @@ jobs:
           NICHE_STORES="$(cat "$RUNNER_TEMP/stores.txt")"
           export NICHE_STORES
           # hard stop only as a last resort; RUN_LIMIT_MIN inside the run stops it cleanly first
-          timeout --kill-after=60 "$(( (${LIMIT_MIN:-60} + 30) * 60 ))" bash niche/run.sh || echo "run ended: $?"
+          timeout --kill-after=60 "$(( (${LIMIT_MIN:-60} + 20) * 60 ))" bash niche/run.sh || echo "run ended: $?"
 
       - name: Recall check (output stays private)
         if: steps.list.outputs.ok == 'true' && env.RECALL == '1' && github.event.inputs.mode != 'check'
