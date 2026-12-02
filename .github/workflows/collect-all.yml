@@ -15,6 +15,7 @@ name: Collect all niches
 on:
   schedule:
     - cron: "7 2 * * *"      # 02:07 UTC daily; all niches in a row take ~12 h
+    - cron: "41 5 * * *"     # backup: GitHub sometimes skips a schedule (02.12 it did); collected niches are skipped
   workflow_dispatch:
     inputs:
       only:
