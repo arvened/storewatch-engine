@@ -2,8 +2,8 @@ name: Collect all niches
 
 # ONE process for all niches (replaces the per-niche copies niche-*.yml, 01.12.2026).
 # The list of niches lives in the PRIVATE data repo: niches.json (registry).
-# Every enabled entry is collected one after another (they share one database branch),
-# then one summary table is written to the private repo: status/latest.md.
+# Enabled entries run up to 6 at a time; each niche keeps its database on its own private
+# branch db-<id>. Then one summary table is written to the private repo: status/latest.md.
 # Add a niche or country: one line in niches.json + a store file in stores/. No code change.
 #
 # This repository is public, so its logs are public: the matrix holds only positions,
@@ -74,7 +74,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
-      max-parallel: 1              # one after another: shared database branch
+      max-parallel: 6              # each niche has its own database branch (db-<id>), so niches run side by side
       fail-fast: false
       matrix:
         i: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -94,15 +94,6 @@ jobs:
           token: ${{ secrets.DATA_TOKEN }}
           path: data
           persist-credentials: true
-
-      - name: Get private database
-        uses: actions/checkout@v4
-        continue-on-error: true
-        with:
-          repository: ${{ env.DATA_REPO }}
-          token: ${{ secrets.DATA_TOKEN }}
-          ref: db
-          path: db
 
       - uses: actions/setup-python@v5
         with:
@@ -130,7 +121,10 @@ jobs:
           {
             echo "NICHE=$ID"
             echo "STOREWATCH_MAX_PAGES=$(get .pages)"
-            echo "LIMIT_MIN=$(get .minutes)"
+            M=$(get .minutes); M=${M:-60}
+            echo "LIMIT_MIN=$M"
+            # stores not started by (limit - 25 min) are skipped, so saving always fits in
+            echo "RUN_LIMIT_MIN=$(( M > 40 ? M - 25 : 15 ))"
             [ "$(get .gtin)" = "true" ] && echo "GTIN_COMPARE=1"
             [ "$(get .recall)" = "true" ] && echo "RECALL=1"
           } >> "$GITHUB_ENV"
@@ -138,6 +132,16 @@ jobs:
           elif [ -n "$SEC" ] && [ -n "${!SEC:-}" ]; then printf '%s\n' "${!SEC}" > "$RUNNER_TEMP/stores.txt"
           else echo "no store list - skipped"; exit 0; fi
           echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - name: Get this niche's database (private branch db-<id>, first time the shared one)
+        if: steps.list.outputs.ok == 'true' && github.event.inputs.mode != 'check'
+        env:
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+        run: |
+          U="https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git"
+          git clone -q --depth 1 -b "db-$NICHE" "$U" db 2>/dev/null \
+            || git clone -q --depth 1 -b db "$U" db 2>/dev/null \
+            || { mkdir -p db; echo "no database yet"; }
 
       - name: Check stores (output stays private)
         if: steps.list.outputs.ok == 'true' && github.event.inputs.mode == 'check'
@@ -166,8 +170,8 @@ jobs:
           if [ -f db/storewatch.db.gz ]; then cp db/storewatch.db.gz db-out/; fi
           NICHE_STORES="$(cat "$RUNNER_TEMP/stores.txt")"
           export NICHE_STORES
-          # time limit from the registry; stop early so Save still runs
-          timeout --kill-after=60 "$(( ${LIMIT_MIN:-60} * 60 ))" bash niche/run.sh || echo "run ended: $?"
+          # hard stop only as a last resort; RUN_LIMIT_MIN inside the run stops it cleanly first
+          timeout --kill-after=60 "$(( (${LIMIT_MIN:-60} + 30) * 60 ))" bash niche/run.sh || echo "run ended: $?"
 
       - name: Recall check (output stays private)
         if: steps.list.outputs.ok == 'true' && env.RECALL == '1' && github.event.inputs.mode != 'check'
@@ -205,13 +209,13 @@ jobs:
           token: ${{ secrets.DATA_TOKEN }}
           path: data
           persist-credentials: true
-      - uses: actions/checkout@v4
-        continue-on-error: true
-        with:
-          repository: ${{ env.DATA_REPO }}
-          token: ${{ secrets.DATA_TOKEN }}
-          ref: db
-          path: db
+      - name: Get the clients database
+        env:
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+        run: |
+          U="https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git"
+          git clone -q --depth 1 -b db-clients "$U" db 2>/dev/null \
+            || git clone -q --depth 1 -b db "$U" db 2>/dev/null || mkdir -p db
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -227,6 +231,7 @@ jobs:
         if: always()
         env:
           DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+          DB_BRANCH: db-clients
         run: bash niche/save.sh
 
   summary:

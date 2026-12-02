@@ -119,6 +119,21 @@ class TestMarkets(unittest.TestCase):
         self.assertEqual([r.name for r in reps], ["B"])
         self.assertEqual([s.name for s in build_weekly(self.db, market="de").stores], ["B"])
 
+    def test_deadline_skips_stores_not_started(self):
+        from unittest import mock
+        from storewatch.engine import run_cycle
+
+        class F:
+            calls = 0
+            def fetch(self, url, platform=None, **kw):
+                F.calls += 1
+                return "shopify", [v(1, 10.0)]
+        self.db.sync_stores([("https://a.pl", "A"), ("https://b.pl", "B")], "pl")
+        with mock.patch.dict(os.environ, {"STOREWATCH_DEADLINE": "1"}):   # already past
+            reps = run_cycle(self.db, F(), market="pl")
+        self.assertEqual(F.calls, 0)
+        self.assertTrue(all("лимит времени" in (r.error or "") for r in reps))
+
     def test_migrates_v03_database(self):
         import sqlite3
         path = os.path.join(self.tmp.name, "old.db")

@@ -8,15 +8,18 @@ cd data
 git add -A
 if ! git diff --cached --quiet; then
   git commit -q -m "Niche data $(date -u +%FT%H:%MZ)"
-  for i in 1 2 3 4 5; do git push -q origin HEAD && break; git pull -q --rebase; done
+  # several niches save in parallel: retry with a random pause (usage.csv merges by union)
+  for i in $(seq 1 12); do git push -q origin HEAD && break; sleep $((RANDOM % 15 + 3)); git pull -q --rebase; done
 fi
 cd ..
-# Database: one commit on branch "db", overwritten every run (repository does not grow).
+# Database: one commit on branch "db-<niche>" (own branch per niche, so niches run in parallel),
+# overwritten every run (repository does not grow). DB_BRANCH overrides the name.
 if [ -z "${NO_DB:-}" ] && [ -f db-out/storewatch.db.gz ]; then
   cd db-out
-  git init -q -b db
+  B="${DB_BRANCH:-db-${NICHE:?}}"
+  git init -q -b "$B"
   git add storewatch.db.gz
   git commit -q -m "db $(date -u +%F)"
-  git push -q -f "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git" db > /dev/null 2>&1
+  git push -q -f "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git" "$B" > /dev/null 2>&1
 fi
 echo "saved"

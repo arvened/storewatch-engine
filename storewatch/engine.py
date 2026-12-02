@@ -7,6 +7,8 @@ in the calling thread, in the stores' original order.
 
 from __future__ import annotations
 
+import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 from .diff import DiffConfig, catalog_summary, diff_snapshots
@@ -48,10 +50,16 @@ def run_cycle(storage: Storage, fetcher: CatalogFetcher,
 
     parallel = workers > 1 and hasattr(fetcher, "clone") and len(jobs) > 1
 
+    # Optional time limit for the whole cycle (unix time). Stores not started by then are
+    # skipped, so the run still saves what it has instead of being killed from outside.
+    deadline = float(os.environ.get("STOREWATCH_DEADLINE") or 0)
+
     def work(job):
         st, memory = job
         if st["platform"] in skip_platforms:
             return {"skipped": True}
+        if deadline and time.time() > deadline:
+            return {"skipped": True, "reason": "пропущен: лимит времени запуска"}
         f = fetcher.clone() if parallel else fetcher
         only = [w for w in (st["url_filter"] or "").split(",") if w] if "url_filter" in st.keys() else []
         return _fetch_one(f, st["url"], st["platform"], memory, only or None)
@@ -67,7 +75,7 @@ def run_cycle(storage: Storage, fetcher: CatalogFetcher,
         url, name, known = st["url"], st["name"], st["platform"]
         if res.get("skipped"):
             reports.append(StoreReport(url, name, now_iso(), {}, None, platform=known,
-                                       error="пропущен в режиме экономии минут"))
+                                       error=res.get("reason", "пропущен в режиме экономии минут")))
             continue
         if "error" in res:
             storage.save_error(url, res["error"])

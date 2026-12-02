@@ -48,6 +48,8 @@ STATUS=0
 (
   echo "== $(date -u +%FT%TZ) niche=$NICHE"
   python -m storewatch sync "$STORES" --market "$NICHE"
+  # RUN_LIMIT_MIN: stores not started within this time are skipped (everything read is saved)
+  if [ -n "${RUN_LIMIT_MIN:-}" ]; then export STOREWATCH_DEADLINE=$(( $(date +%s) + RUN_LIMIT_MIN * 60 )); fi
   python -m storewatch run --market "$NICHE" --keep 30 \
     --md "$DATA_DIR/reports/$NICHE/$DAY.md" --json "$DATA_DIR/reports/$NICHE/latest.json" \
     --usage "$DATA_DIR/usage.csv"
