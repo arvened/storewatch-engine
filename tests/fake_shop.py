@@ -32,7 +32,7 @@ class FakeShop:
 
     def __call__(self, url, headers, timeout):
         self.calls.append(url)
-        assert "StoreWatch" in headers["User-Agent"]
+        assert "EUPriceIndexBot" in headers["User-Agent"]
         u = urlparse(url)
         if u.path == "/robots.txt":
             if self.robots is None:

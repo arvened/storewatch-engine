@@ -23,7 +23,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 LIST_URL = "https://ec.europa.eu/safety-gate-alerts/api/download/weeklyReport/list/xml/en"
-UA = "ARVEN-StoreWatch/0.9 (+recall check; contact: hello@arvend.io)"
+UA = "EUPriceIndexBot/1.0 (+https://eupriceindex.com/bot/; partners@eupriceindex.com)"
 SOURCE_NOTE = ("Alerts from the Rapid Alert System for dangerous non-food products, published free of "
                "charge on the Safety Gate website (https://ec.europa.eu/safety-gate-alerts)")
 

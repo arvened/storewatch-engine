@@ -20,7 +20,7 @@ import urllib.robotparser
 from dataclasses import dataclass, field
 from typing import Callable
 
-USER_AGENT = "ARVEN-StoreWatch/0.2 (+competitor price monitoring; contact: hello@arvend.io)"
+USER_AGENT = "EUPriceIndexBot/1.0 (+https://eupriceindex.com/bot/; partners@eupriceindex.com)"
 
 
 @dataclass

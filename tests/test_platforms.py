@@ -33,7 +33,7 @@ class FakeSite:
         self.calls = []
 
     def __call__(self, url, headers, timeout):
-        assert "StoreWatch" in headers["User-Agent"]
+        assert "EUPriceIndexBot" in headers["User-Agent"]
         self.calls.append(url)
         u = urlparse(url)
         key_q = u.path + ("?" + u.query if u.query else "")

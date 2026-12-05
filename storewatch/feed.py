@@ -23,7 +23,7 @@ def nbp_rate(currency: str, timeout: float = 30) -> float:
     """Current NBP mid rate (table A) for `currency` in PLN, e.g. nbp_rate('EUR') -> 4.27."""
     url = f"https://api.nbp.pl/api/exchangerates/rates/a/{currency.lower()}/?format=json"
     req = urllib.request.Request(url, headers={"Accept": "application/json",
-                                               "User-Agent": "ARVEN-StoreWatch/0.9"})
+                                               "User-Agent": "EUPriceIndexBot/1.0 (+https://eupriceindex.com/bot/)"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return float(json.load(r)["rates"][0]["mid"])
 
