@@ -1,23 +1,21 @@
 name: Coffee markets (private code and data)
 
-# Daily coffee collection moved here from the private repository arvened/Storewatch:
-# minutes of a public repository are free. Code, store lists, reports and the database stay
-# private (arvened/Storewatch: branch "data" for reports, branch "db" for the database).
-#
-# This repository is public, so its logs are public: every store host is masked and ALL program
-# output goes to a log file in the private "data" branch (logs/). The public log shows only counts.
-#
-# Needs DATA_TOKEN with Contents read/write on arvened/Storewatch too (edit the token, no new secret).
-# Optional: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (red alerts for the PL market).
-#
-# Runs before the private schedule (05:17 UTC): the private run then sees today in usage.csv and
-# skips (~1 min). If this run fails, the private run collects as before - nothing is lost.
+# Coffee collection: code, store lists, reports and databases stay private (arvened/Storewatch:
+# branch "data" for reports, branches "db-coffee-<market>" for databases; first run seeds from "db").
+# Since 05.12.2026 every market is its own job (up to 6 at once): a slow or stuck market no longer
+# blocks the others (before, pl-equip hung and PL coffee was not collected 02-04.12).
+# Public logs show only market codes and counts; store hosts are masked, details go to logs/ in "data".
 on:
   schedule:
     - cron: "47 4 * * *"     # 04:47 UTC
-    - cron: "17 9 * * *"     # backups: skipped if today is already collected
+    - cron: "17 9 * * *"     # backups: markets already collected today are skipped
     - cron: "47 13 * * *"
   workflow_dispatch:
+    inputs:
+      only:
+        description: "one market code (empty = all)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -26,74 +24,86 @@ concurrency:
   group: coffee-markets
   cancel-in-progress: false
 
+env:
+  PRIVATE_REPO: arvened/Storewatch
+
 jobs:
-  monitor:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      markets: ${{ steps.m.outputs.markets }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PRIVATE_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: app
+          sparse-checkout: markets
+      - id: m
+        run: |
+          ONLY="${{ github.event.inputs.only }}"
+          L=$(ls app/markets/*.txt | xargs -n1 basename | sed 's/\.txt$//' | { if [ -n "$ONLY" ]; then grep -x "$ONLY"; else cat; fi; } | jq -R . | jq -sc .)
+          echo "markets=$L" >> "$GITHUB_OUTPUT"
+          echo "markets: $L"
+
+  market:
+    needs: plan
+    if: ${{ needs.plan.outputs.markets != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        m: ${{ fromJson(needs.plan.outputs.markets) }}
     env:
-      PRIVATE_REPO: arvened/Storewatch
+      M: ${{ matrix.m }}
       STOREWATCH_DB: storewatch.db
       STOREWATCH_DELAY: "0.5"
       STOREWATCH_MAX_PAGES: "300"
       STOREWATCH_WORKERS: "6"
       TELEGRAM_MARKETS: "pl"
       WEEKLY_MARKETS: "pl"
-      BUDGET_MINUTES: "1000000"   # public minutes are free: never switch to saver/minimal mode
+      RUN_LIMIT_MIN: "110"
+      BUDGET_MINUTES: "1000000"   # public minutes are free: never switch to saver mode
     steps:
-      - name: Secrets present?
-        id: check
-        env:
-          T: ${{ secrets.DATA_TOKEN }}
-        run: |
-          if [ -n "$T" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "::notice::DATA_TOKEN not set."; fi
-
       - name: Get private code
-        if: steps.check.outputs.ok == 'true'
-        id: code
-        continue-on-error: true            # token without access to Storewatch yet: private run stays in charge
         uses: actions/checkout@v4
         with:
           repository: ${{ env.PRIVATE_REPO }}
           token: ${{ secrets.DATA_TOKEN }}
           path: app
-
       - name: Get private reports
-        if: steps.code.outcome == 'success'
         uses: actions/checkout@v4
         with:
           repository: ${{ env.PRIVATE_REPO }}
           token: ${{ secrets.DATA_TOKEN }}
           ref: data
           path: app/data
-
       - name: Already collected today?
-        if: steps.code.outcome == 'success'
         id: gate
         run: |
           DAY=$(date -u +%F)
-          if [ "${{ github.event_name }}" = "schedule" ] && grep -q "^$DAY," app/data/usage.csv 2>/dev/null; then
+          if [ "${{ github.event_name }}" = "schedule" ] && grep -q "^$DAY,$M," app/data/usage.csv 2>/dev/null; then
             echo "already collected today - skipped"
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
-
-      - name: Get private database
+      - name: Get this market's database
         if: steps.gate.outputs.run == 'true'
         id: db
         run: |
           cd app
-          if git fetch -q --depth 1 origin db 2>/dev/null; then
+          if git fetch -q --depth 1 origin "db-coffee-$M" 2>/dev/null || git fetch -q --depth 1 origin db 2>/dev/null; then
             git show FETCH_HEAD:storewatch.db.gz | gunzip > storewatch.db
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::No branch db in the private repository yet - run StoreWatch there once with db_only. Skipped."
+            echo "::warning::No database branch - skipped."
           fi
-
       - if: steps.db.outputs.ok == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
       - name: Collect (output stays private)
         if: steps.db.outputs.ok == 'true'
         env:
@@ -101,64 +111,53 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           cd app
-          set +e        # a store that cannot be read (exit 4) must not stop the other markets
-          # Hide every store host from the public log.
-          for f in markets/*.txt; do
-            while IFS= read -r line; do
-              line=${line%%#*}; host=${line%%|*}; host=$(echo "$host" | tr -d '[:space:]')
-              host=${host#*://}; host=${host%%/*}; host=${host%%:*}
-              [ -n "$host" ] && echo "::add-mask::$host"
-            done < "$f"
-          done
+          set +e
+          f="markets/$M.txt"
+          while IFS= read -r line; do
+            line=${line%%#*}; host=${line%%|*}; host=$(echo "$host" | tr -d '[:space:]')
+            host=${host#*://}; host=${host%%/*}; host=${host%%:*}
+            [ -n "$host" ] && echo "::add-mask::$host"
+          done < "$f"
           DAY=$(date -u +%F)
-          mkdir -p data/logs
-          LOG="data/logs/$DAY-coffee.log"
+          mkdir -p data/logs "data/reports/$M" "data/history/$M"
+          LOG="data/logs/$DAY-coffee-$M.log"
           STATUS=0
           {
-            echo "== $(date -u +%FT%TZ) coffee markets (public runner)"
-            python -m storewatch context --out data/context.json > /dev/null || true
-            mkdir -p data/history/context
-            [ -f data/context.json ] && cp data/context.json "data/history/context/$DAY.json" || true
-            for f in markets/*.txt; do
-              m=$(basename "$f" .txt)
-              echo "-- $m"
-              python -m storewatch sync "$f" --market "$m"
-              mkdir -p "data/reports/$m"
-              TG=""
-              if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ] && [[ " $TELEGRAM_MARKETS " == *" $m "* ]]; then
-                TG="--telegram"
+            echo "== $(date -u +%FT%TZ) coffee market $M (parallel)"
+            timeout 10m python -m storewatch sync "$f" --market "$M"
+            TG=""
+            if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ] && [[ " $TELEGRAM_MARKETS " == *" $M "* ]]; then TG="--telegram"; fi
+            timeout --kill-after=60 "${RUN_LIMIT_MIN}m" python -m storewatch run --market "$M" --md "data/reports/$M/$DAY.md" \
+              --json "data/reports/$M/latest.json" --keep 30 --usage data/usage.csv $TG > /dev/null
+            code=$?
+            echo "run $M exit $code"
+            [ "$code" -eq 124 ] && echo "stopped at the time limit (${RUN_LIMIT_MIN} min)"
+            [ -f "data/reports/$M/$DAY.md" ] && cp "data/reports/$M/$DAY.md" "data/reports/$M/latest.md"
+            if [ -z "$(ls -A "data/history/$M")" ]; then
+              python -m storewatch export --market "$M" --all --csv "data/history/$M/backfill-$DAY.csv.gz" > /dev/null || true
+            else
+              python -m storewatch export --market "$M" --csv "data/history/$M/$DAY.csv.gz" > /dev/null || true
+            fi
+            if [ "$code" -ne 0 ] && [ "$code" -ne 4 ]; then STATUS=$code; fi
+            if [[ " $WEEKLY_MARKETS " == *" $M "* ]]; then
+              python -m storewatch context --out data/context.json > /dev/null || true
+              mkdir -p data/history/context
+              [ -f data/context.json ] && cp data/context.json "data/history/context/$DAY.json" || true
+              case "$M" in pl) CUR=PLN;; cz) CUR=CZK;; *) CUR=EUR;; esac
+              python -m storewatch weekly --market "$M" --currency "$CUR" --context data/context.json \
+                --md "data/reports/$M/weekly-latest.md" --html "data/reports/$M/weekly-latest.html" > /dev/null || true
+              if [ "$(date -u +%u)" = "1" ] && [ -f "data/reports/$M/weekly-latest.html" ]; then
+                WEEK=$(date -u +%G-W%V)
+                cp "data/reports/$M/weekly-latest.md" "data/reports/$M/weekly-$WEEK.md"
+                cp "data/reports/$M/weekly-latest.html" "data/reports/$M/weekly-$WEEK.html"
               fi
-              python -m storewatch run --market "$m" --md "data/reports/$m/$DAY.md" \
-                --json "data/reports/$m/latest.json" --keep 30 --usage data/usage.csv $TG > /dev/null
-              code=$?
-              echo "run $m exit $code"
-              [ -f "data/reports/$m/$DAY.md" ] && cp "data/reports/$m/$DAY.md" "data/reports/$m/latest.md"
-              mkdir -p "data/history/$m"
-              if [ -z "$(ls -A "data/history/$m")" ]; then
-                python -m storewatch export --market "$m" --all --csv "data/history/$m/backfill-$DAY.csv.gz" > /dev/null || true
-              else
-                python -m storewatch export --market "$m" --csv "data/history/$m/$DAY.csv.gz" > /dev/null || true
-              fi
-              if [ "$code" -ne 0 ] && [ "$code" -ne 4 ]; then STATUS=$code; fi
-              if [[ " $WEEKLY_MARKETS " == *" $m "* ]]; then
-                case "$m" in pl) CUR=PLN;; cz) CUR=CZK;; *) CUR=EUR;; esac
-                python -m storewatch weekly --market "$m" --currency "$CUR" --context data/context.json \
-                  --md "data/reports/$m/weekly-latest.md" --html "data/reports/$m/weekly-latest.html" > /dev/null || true
-                if [ "$(date -u +%u)" = "1" ] && [ -f "data/reports/$m/weekly-latest.html" ]; then
-                  WEEK=$(date -u +%G-W%V)
-                  cp "data/reports/$m/weekly-latest.md" "data/reports/$m/weekly-$WEEK.md"
-                  cp "data/reports/$m/weekly-latest.html" "data/reports/$m/weekly-$WEEK.html"
-                fi
-              fi
-            done
-            python -m storewatch usage --file data/usage.csv --budget "$BUDGET_MINUTES" --md data/reports/usage.md > /dev/null || true
+            fi
             echo "status $STATUS"
           } >> "$LOG" 2>&1
-          echo "coffee run finished: markets=$(ls markets/*.txt | wc -l) status=$STATUS (details in the private repository, logs/)"
+          echo "market $M finished: status=$STATUS"
           exit $STATUS
-
       - name: Save to private repository
-        if: always() && steps.db.outputs.ok == 'true'
+        if: ${{ !cancelled() && steps.db.outputs.ok == 'true' }}
         env:
           DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
         run: |
@@ -166,15 +165,46 @@ jobs:
           git config --global user.name "storewatch-bot"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           cd app/data
+          grep -qs "usage.csv merge=union" .gitattributes || echo "usage.csv merge=union" >> .gitattributes
           git add -A
           if ! git diff --cached --quiet; then
-            git commit -q -m "Reports $(date -u +%FT%H:%MZ) (public runner)"
-            for i in 1 2 3; do git push -q origin HEAD:data && break; git pull -q --rebase origin data; done
+            git commit -q -m "Coffee $M $(date -u +%FT%H:%MZ) (parallel)"
+            for i in $(seq 1 12); do
+              git push -q origin HEAD:data && break
+              sleep $((RANDOM % 10 + 3)); git pull -q --rebase origin data
+            done
           fi
           cd ..
-          if [ -f storewatch.db ]; then
-            mkdir -p /tmp/dbb && gzip -c storewatch.db > /tmp/dbb/storewatch.db.gz
-            cd /tmp/dbb && git init -q -b db && git add storewatch.db.gz && git commit -q -m "db $(date -u +%F)"
-            git push -q -f "https://x-access-token:${DATA_TOKEN}@github.com/${PRIVATE_REPO}.git" db > /dev/null 2>&1
-          fi
+          mkdir -p /tmp/dbb && gzip -c storewatch.db > /tmp/dbb/storewatch.db.gz
+          cd /tmp/dbb && git init -q -b "db-coffee-$M" && git add storewatch.db.gz && git commit -q -m "db $M $(date -u +%F)"
+          git push -q -f "https://x-access-token:${DATA_TOKEN}@github.com/${PRIVATE_REPO}.git" "db-coffee-$M" > /dev/null 2>&1
           echo "saved"
+
+  usage:
+    needs: market
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PRIVATE_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: app
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PRIVATE_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          ref: data
+          path: app/data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          cd app
+          python -m storewatch usage --file data/usage.csv --budget 1000000 --md data/reports/usage.md > /dev/null || true
+          cd data
+          git config --global user.name "storewatch-bot"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || { git commit -q -m "Coffee usage $(date -u +%F)"; for i in 1 2 3 4 5; do git push -q origin HEAD:data && break; sleep 5; git pull -q --rebase origin data; done; }
+          echo done
