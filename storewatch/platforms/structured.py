@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from ..extract import products_from_html
 from ..http import FetchError, HttpClient, NotThisPlatform
@@ -107,6 +107,76 @@ def collect_urls(client: HttpClient, store: str) -> list[tuple[str, str]]:
     return out[:MAX_URLS]
 
 
+HREF = re.compile(r"""<a\b[^>]*?\bhref\s*=\s*["']([^"'#]+)""", re.I)
+STATIC = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".css", ".js", ".pdf", ".zip", ".xml", ".ico", ".mp4")
+CRAWL_LIMIT = 150           # pages read by the link crawl when sitemaps give no products
+
+
+def _links(html: str, base: str, host: str) -> list[str]:
+    """Same-host page links from an HTML page, without query strings, fragments or files."""
+    out, seen = [], set()
+    for href in HREF.findall(html or ""):
+        u = urljoin(base, href.strip())
+        p = urlparse(u)
+        if p.scheme not in ("http", "https") or p.netloc.lower() != host:
+            continue
+        if p.path.lower().endswith(STATIC):
+            continue
+        clean = f"{p.scheme}://{p.netloc}{p.path or '/'}"
+        if clean not in seen:
+            seen.add(clean)
+            out.append(clean)
+    return out
+
+
+def crawl(client: HttpClient, store: str, max_pages: int, seeds: list[str] | None = None) -> list[Variant]:
+    """Fallback for shops whose sitemap is missing or lists no product pages: follow links
+    from the home page (category -> product), only pages allowed by robots.txt.
+    Product-looking and deeper links first; info pages are never opened."""
+    host = urlparse(store).netloc.lower()
+    start = store.rstrip("/") + "/"
+    queue: list[str] = [start] + [u for u in (seeds or []) if u != start]
+    queued = set(queue)
+    fetched: set[str] = set()
+    out: list[Variant] = []
+    ids: set[int] = set()
+    learned = client.notes.setdefault("learned", {"product": set(), "other": set()})
+    reads = 0
+    limit = min(CRAWL_LIMIT, max_pages)
+
+    def score(u: str) -> tuple:
+        segs = [s for s in urlparse(u).path.split("/") if s]
+        return (not _is_producty(u), -len(segs))
+
+    while queue and reads < limit:
+        queue.sort(key=score)
+        url = queue.pop(0)
+        if url in fetched or not client.allowed(store, url):
+            continue
+        fetched.add(url)
+        reads += 1
+        try:
+            resp = client.get(url, accept="text/html")
+        except FetchError:
+            continue
+        if resp.status != 200:
+            continue
+        found = products_from_html(resp.body, url)
+        learned["product" if found else "other"].add(url)
+        for v in found:
+            if v.variant_id not in ids:
+                ids.add(v.variant_id)
+                out.append(v)
+        for link in _links(resp.body, url, host):
+            if link not in queued and link not in fetched and not _is_non_product(link, store):
+                queued.add(link)
+                queue.append(link)
+    if queue and out:
+        client.notes["truncated"] = True
+    client.notes["crawl_pages"] = reads
+    return out
+
+
 def _signature(url: str, source: str) -> tuple:
     p = urlparse(url)
     segs = [s for s in p.path.split("/") if s]
@@ -132,7 +202,16 @@ def fetch(client: HttpClient, store: str, max_pages: int = 300) -> list[Variant]
     learned: dict[str, set[str]] = {"product": set(), "other": set()}
     client.notes["learned"] = learned
 
-    pairs = [(u, s) for u, s in collect_urls(client, store) if not _is_non_product(u, store)]
+    try:
+        all_urls = collect_urls(client, store)
+    except NotThisPlatform:
+        if client.notes.get("only"):
+            raise
+        found = crawl(client, store, max_pages)
+        if not found:
+            raise NotThisPlatform("no sitemap found; link crawl found no product markup")
+        return found
+    pairs = [(u, s) for u, s in all_urls if not _is_non_product(u, store)]
     pairs = [(u, s) for u, s in pairs if client.allowed(store, u)]
     only = client.notes.get("only")
     if only:                                      # brand filter: read only pages naming a brand
@@ -218,7 +297,12 @@ def fetch(client: HttpClient, store: str, max_pages: int = 300) -> list[Variant]
     if not product_groups:
         if errors and errors >= probes // 2:
             raise FetchError(f"{errors} of {probes} probed pages failed to load")
-        raise NotThisPlatform(f"no product markup on {probes} probed pages")
+        # Sitemap lists only categories/info pages: follow links to product pages instead.
+        if budget > 0 and not only:
+            found = crawl(client, store, budget, seeds=sorted(fetched))
+            if found:
+                return found
+        raise NotThisPlatform(f"no product markup on {probes} probed pages or via link crawl")
 
     remaining = [u for g in product_groups for u in groups[g] if u not in fetched]
     for u in remaining:

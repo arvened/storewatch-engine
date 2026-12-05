@@ -263,6 +263,34 @@ class TestStructured(unittest.TestCase):
             fetcher(site).fetch("shop.pl")
         self.assertLessEqual(len([c for c in site.calls if "/page" in c]), 25)
 
+    def test_crawl_without_sitemap(self):
+        home = '<a href="/drucker/hp">HP</a> <a href="/kontakt">K</a> <a href="https://other.de/x">x</a>'
+        cat = '<a href="/produkt/hp-301">301</a> <a href="/produkt/hp-302?ref=1#top">302</a> <a href="/img/a.jpg">i</a>'
+        site = FakeSite({"/": (200, home), "/drucker/hp": (200, cat),
+                         "/produkt/hp-301": (200, JSONLD_PAGE),
+                         "/produkt/hp-302": (200, OG_META)})
+        platform, vs = fetcher(site).fetch("shop.de")
+        self.assertEqual(platform, "structured")
+        self.assertEqual(len(vs), 2)
+        self.assertFalse(any("kontakt" in c or "other.de" in c or ".jpg" in c for c in site.calls))
+
+    def test_crawl_when_sitemap_has_only_categories(self):
+        cats = [f"https://shop.de/kategorie/{i}" for i in range(3)]
+        routes = {"/sitemap.xml": (200, urlset(cats)), "/": (200, '<a href="/kategorie/0">c</a>')}
+        routes.update({f"/kategorie/{i}": (200, f'<a href="/artikel/{i}">p</a>') for i in range(3)})
+        routes.update({f"/artikel/{i}": (200, OG_META.replace("Peru", f"Peru {i}")) for i in range(3)})
+        site = FakeSite(routes)
+        platform, vs = fetcher(site).fetch("shop.de")
+        self.assertEqual(platform, "structured")
+        self.assertGreaterEqual(len(vs), 1)
+
+    def test_crawl_respects_robots(self):
+        site = FakeSite({"/": (200, '<a href="/produkt/x">x</a>'), "/produkt/x": (200, OG_META)},
+                        robots="User-agent: *\nDisallow: /produkt/\n")
+        with self.assertRaises(FetchError):
+            fetcher(site).fetch("shop.de")
+        self.assertFalse(any("/produkt/x" in c for c in site.calls))
+
     def test_max_pages_cap(self):
         urls = [f"https://shop.pl/produkt-{i}" for i in range(50)]
         routes = {"/sitemap.xml": (200, urlset(urls))}
