@@ -267,7 +267,14 @@ jobs:
         run: |
           python niche/status.py --registry data/niches.json --usage data/usage.csv \
             --coffee-usage coffee/usage.csv --out data/status/latest.md --telegram
-          cp data/status/latest.md "data/status/$(date -u +%F).md"
+      - name: Interest (site visits, plugin downloads, worker requests; counts only)
+        continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: python niche/interest.py --out data/status/latest.md --days 7
+      - name: Keep a dated copy
+        run: cp data/status/latest.md "data/status/$(date -u +%F).md"
       - name: Save summary
         env:
           DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
