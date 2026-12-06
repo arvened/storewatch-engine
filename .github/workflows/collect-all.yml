@@ -26,6 +26,9 @@ on:
         type: choice
         options: [run, check]
         default: run
+      auto:
+        description: "1 = started by the clock: skip niches already collected today"
+        default: ""
 
 permissions:
   contents: read
@@ -171,6 +174,7 @@ jobs:
         env:
           DATA_DIR: data
           DB_DIR: db-out
+          AUTO_RUN: ${{ github.event.inputs.auto }}
           EBAY_CLIENT_ID: ${{ secrets.EBAY_CLIENT_ID }}
           EBAY_CLIENT_SECRET: ${{ secrets.EBAY_CLIENT_SECRET }}
         run: |

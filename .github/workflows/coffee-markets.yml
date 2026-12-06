@@ -16,6 +16,10 @@ on:
         description: "one market code (empty = all)"
         required: false
         default: ""
+      auto:
+        description: "1 = started by the clock: skip markets already collected today"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -84,7 +88,7 @@ jobs:
         id: gate
         run: |
           DAY=$(date -u +%F)
-          if [ "${{ github.event_name }}" = "schedule" ] && grep -q "^$DAY,$M," app/data/usage.csv 2>/dev/null; then
+          if { [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.auto }}" = "1" ]; } && grep -q "^$DAY,$M," app/data/usage.csv 2>/dev/null; then
             echo "already collected today - skipped"
           else
             echo "run=true" >> "$GITHUB_OUTPUT"

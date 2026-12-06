@@ -1,0 +1,8 @@
+# Deployed by .github/workflows/clock-worker.yml (no secrets here).
+name = "eupriceindex-clock"
+main = "clock-worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[triggers]
+crons = ["7 2 * * *", "47 4 * * *"]

@@ -24,7 +24,7 @@ case "$NICHE" in *[!a-z0-9_-]*|"") echo "NICHE must be a-z 0-9 _ -"; exit 2;; es
 
 DAY=$(date -u +%F)
 # Backup scheduled runs: nothing to do if this niche was already collected today.
-if [ "${GITHUB_EVENT_NAME:-}" = "schedule" ] && grep -q "^$DAY,$NICHE," "$DATA_DIR/usage.csv" 2>/dev/null; then
+if { [ "${GITHUB_EVENT_NAME:-}" = "schedule" ] || [ "${AUTO_RUN:-}" = "1" ]; } && grep -q "^$DAY,$NICHE," "$DATA_DIR/usage.csv" 2>/dev/null; then
   echo "already collected today - backup run skipped"
   exit 0
 fi

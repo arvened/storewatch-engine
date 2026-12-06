@@ -1,0 +1,64 @@
+name: Clock worker (Cloudflare deploy)
+
+# Uploads cloudflare/clock/ to Cloudflare: a cron that starts the daily collections on time
+# (GitHub's own schedule is often hours late). First tests the token by starting ping.yml,
+# which does nothing (does not touch the collection queue).
+# Secrets (Settings → Secrets and variables → Actions):
+#   CLOUDFLARE_API_TOKEN  already set (feeds worker)
+#   DISPATCH_TOKEN        GitHub fine-grained token, ONLY storewatch-engine, Actions: Read and write
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["cloudflare/clock/**", ".github/workflows/clock-worker.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Secrets present?
+        id: check
+        env:
+          A: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          B: ${{ secrets.DISPATCH_TOKEN }}
+        run: |
+          if [ -n "$A" ] && [ -n "$B" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning::DISPATCH_TOKEN not set yet - clock not deployed."; fi
+
+      - name: Test the token (harmless start, collects nothing)
+        if: steps.check.outputs.ok == 'true'
+        env:
+          T: ${{ secrets.DISPATCH_TOKEN }}
+        run: |
+          code=$(curl -s -o /tmp/r -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $T" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/ping.yml/dispatches" \
+            -d '{"ref":"main"}')
+          echo "test start: HTTP $code (204 = token works)"
+          [ "$code" = "204" ] || { cat /tmp/r; exit 1; }
+
+      - if: steps.check.outputs.ok == 'true'
+        uses: actions/checkout@v4
+
+      - if: steps.check.outputs.ok == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Deploy clock and set its secret
+        if: steps.check.outputs.ok == 'true'
+        working-directory: cloudflare/clock
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DISPATCH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}
+          ACC: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -e
+          [ -n "$ACC" ] && export CLOUDFLARE_ACCOUNT_ID="$ACC"
+          npx --yes wrangler@4 deploy
+          printf '%s' "$DISPATCH_TOKEN" | npx --yes wrangler@4 secret put GITHUB_TOKEN
+          echo "clock deployed: 02:07 UTC collect-all, 04:47 UTC coffee"
