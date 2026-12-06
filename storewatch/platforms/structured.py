@@ -105,7 +105,9 @@ def collect_urls(client: HttpClient, store: str) -> list[tuple[str, str]]:
                 seen_urls.add(u)
                 out.append((u, sm))
     if not found_any:
-        raise NotThisPlatform("no sitemap found" + (f" (HTTP {','.join(codes)})" if codes else ""))
+        why = f"HTTP {','.join(codes)}" if codes else "robots.txt does not allow sitemaps" if any(
+            not client.allowed(store, u) for u in (client.sitemaps(store) or [store + "/sitemap.xml"])) else "none listed"
+        raise NotThisPlatform(f"no sitemap found ({why})")
     return out[:MAX_URLS]
 
 
@@ -176,6 +178,8 @@ def crawl(client: HttpClient, store: str, max_pages: int, seeds: list[str] | Non
         links = _links(resp.body, url, host)
         if url == start:
             home_links = len(links)
+            t = re.search(r"<title[^>]*>([^<]{0,80})", resp.body, re.I)
+            codes["title:" + (t.group(1).strip() if t else "-")] = len(resp.body)
         for link in links:
             if link not in queued and link not in fetched and not _is_non_product(link, store):
                 queued.add(link)
