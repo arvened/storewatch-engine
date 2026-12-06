@@ -29,6 +29,8 @@ def _fetch_one(fetcher, url: str, known: str | None, memory: dict | None,
         platform, variants = fetcher.fetch(url, known, **kw)
     except (FetchError, ValueError) as e:
         return {"error": str(e), "requests": getattr(fetcher, "requests", 0) - req0}
+    except Exception as e:                      # one broken shop must never stop the whole niche
+        return {"error": f"unexpected error: {e!r}"[:300], "requests": getattr(fetcher, "requests", 0) - req0}
     return {
         "platform": platform, "variants": variants,
         "learned": getattr(fetcher, "learned", None),

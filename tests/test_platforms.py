@@ -639,3 +639,20 @@ class TestWooVariations(unittest.TestCase):
         p["type"] = "variable"
         _, vs = fetcher(woo_site([p])).fetch("roaster.pl")
         self.assertEqual((len(vs), vs[0].variant_title), (1, "от"))
+
+
+class BrokenResponse(unittest.TestCase):
+    def test_incomplete_read_is_network_error(self):
+        import http.client
+        from unittest import mock
+        from storewatch import http as swhttp
+
+        class Resp:
+            status = 200
+            headers = None
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self, n=-1): raise http.client.IncompleteRead(b"")
+        with mock.patch.object(swhttp.urllib.request, "urlopen", return_value=Resp()):
+            with self.assertRaises(OSError):
+                swhttp.urllib_get("https://shop.de/", {}, 5)
