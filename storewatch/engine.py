@@ -45,7 +45,7 @@ def run_cycle(storage: Storage, fetcher: CatalogFetcher,
     for st in stores:
         known = st["platform"]
         memory = None if known in skip_platforms else (
-            storage.page_memory(st["url"]) if known in (None, "structured") else None)
+            storage.page_memory(st["url"]) if known in (None, "structured", "browser") else None)
         jobs.append((st, memory))
 
     parallel = workers > 1 and hasattr(fetcher, "clone") and len(jobs) > 1

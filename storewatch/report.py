@@ -7,7 +7,8 @@ from dataclasses import dataclass
 
 from .diff import Change, DiffResult
 
-PLATFORM_LABELS = {"shopify": "Shopify", "woocommerce": "WooCommerce", "structured": "универсальный режим"}  # keep in sync with fetcher
+PLATFORM_LABELS = {"shopify": "Shopify", "woocommerce": "WooCommerce", "structured": "универсальный режим",
+                   "browser": "универсальный режим через браузер"}  # keep in sync with fetcher
 
 KIND_RU = {
     "price_down": "Снижение цены",

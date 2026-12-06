@@ -364,7 +364,7 @@ def main(argv: list[str] | None = None, fetcher: CatalogFetcher | None = None) -
             )
             t0 = time.monotonic()
             reports = run_cycle(db, fetcher, cfg, args.market,
-                                skip_platforms=("structured",) if args.only_fast else (),
+                                skip_platforms=("structured", "browser") if args.only_fast else (),
                                 workers=args.workers)
             if args.usage:
                 from .usage import record

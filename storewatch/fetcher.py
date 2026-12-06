@@ -19,7 +19,8 @@ from .models import Variant  # noqa: F401
 from .platforms import ADAPTERS, DETECT_ORDER
 from .platforms.shopify import parse_products  # noqa: F401  (backwards compatibility)
 
-PLATFORM_LABELS = {"shopify": "Shopify", "woocommerce": "WooCommerce", "structured": "универсальный режим"}
+PLATFORM_LABELS = {"shopify": "Shopify", "woocommerce": "WooCommerce", "structured": "универсальный режим",
+                   "browser": "универсальный режим через браузер"}
 
 
 def normalize_store_url(url: str) -> str:
@@ -131,7 +132,7 @@ class CatalogFetcher:
                 reasons.append(f"{name}: {e}")
             except FetchError as e:
                 reasons.append(f"{name}: {e}")
-                if not isinstance(e, NotThisPlatform) and name != "structured":
+                if not isinstance(e, NotThisPlatform) and name not in ("structured", "browser"):
                     # Real platform found but failing (e.g. 403) — don't mask it.
                     raise FetchError(f"{store}: {e}") from e
         raise FetchError(f"{store}: каталог не найден ни одним способом ({'; '.join(reasons)})")
