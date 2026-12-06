@@ -164,4 +164,6 @@ class HttpClient:
 
     def sitemaps(self, store: str) -> list[str]:
         rp = self._robots_for(store)
-        return list(rp.site_maps() or []) if rp is not None else []
+        # some shops write "Sitemap: /sitemap.xml" (relative) - resolve against the store
+        return [urllib.parse.urljoin(store.rstrip("/") + "/", u.strip())
+                for u in (rp.site_maps() or [])] if rp is not None else []
