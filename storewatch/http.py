@@ -57,7 +57,7 @@ def urllib_get(url: str, headers: dict[str, str], timeout: float) -> HttpRespons
                     pass
             charset = resp.headers.get_content_charset() or "utf-8"
             hdrs = dict(resp.headers)
-            hdrs["X-Final-URL"] = resp.geturl()           # after redirects
+            hdrs["X-Final-URL"] = getattr(resp, "url", None) or url   # after redirects
             return HttpResponse(resp.status, raw.decode(charset, errors="replace"), hdrs)
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", errors="replace") if e.fp else ""
