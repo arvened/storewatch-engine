@@ -56,6 +56,10 @@ def urllib_get(url: str, headers: dict[str, str], timeout: float) -> HttpRespons
                 except (OSError, EOFError):
                     pass
             charset = resp.headers.get_content_charset() or "utf-8"
+            try:
+                "".encode(charset)
+            except LookupError:                         # e.g. "utf8mb4" announced by some shops
+                charset = "utf-8"
             hdrs = dict(resp.headers)
             hdrs["X-Final-URL"] = getattr(resp, "url", None) or url   # after redirects
             return HttpResponse(resp.status, raw.decode(charset, errors="replace"), hdrs)

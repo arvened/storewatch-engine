@@ -136,12 +136,18 @@ def classify(stats: str, out: Path, limit: int) -> None:
             try:
                 if not c.allowed(base, base + "/"):
                     return dom, None, 0, "", ent, "robots"
+            except Exception:
+                continue
+            try:
                 r = c.get(base + "/", accept="text/html")
-            except FetchError:
+            except Exception:                          # any network/decoding problem: try next form
                 continue
             if r.status == 200 and r.body:
-                title, text = page_text(r.body)
-                niche, n = score(text, title.lower())
+                try:
+                    title, text = page_text(r.body)
+                    niche, n = score(text, title.lower())
+                except Exception:
+                    return dom, None, 0, "", ent, "noanswer"
                 return dom, niche, n, title, ent, base
         return dom, None, 0, "", ent, "noanswer"
 
