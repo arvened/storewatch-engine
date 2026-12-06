@@ -4,6 +4,9 @@ name: Discover shops (private output)
 # publish schema.org Product markup (extracted from Common Crawl, University of Mannheim).
 # The public log shows only counts; domains and results go to the PRIVATE data repository.
 on:
+  schedule:
+    - cron: "17 10 * * *"     # classify the next 12000 domains (whole EU list in ~3 weeks)
+    - cron: "37 15 * * *"     # check new candidates; readable ones join the niche lists
   workflow_dispatch:
     inputs:
       step:
@@ -41,8 +44,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Which step
+        id: step
+        run: |
+          S="${{ github.event.inputs.step }}"
+          if [ -z "$S" ]; then [ "${{ github.event.schedule }}" = "17 10 * * *" ] && S=classify || S=check; fi
+          echo "step=$S" >> "$GITHUB_OUTPUT"; echo "step: $S"
       - name: Probe (counts only)
-        if: github.event.inputs.step == 'probe'
+        if: steps.step.outputs.step == 'probe'
         run: |
           curl -sSL -o /tmp/stats.csv "$WDC"
           ls -la /tmp/stats.csv | awk '{print "bytes:", $5}'
@@ -62,19 +71,19 @@ jobs:
           print("top TLDs:", tld.most_common(25))
           PY
       - name: Classify (output private)
-        if: github.event.inputs.step == 'classify'
+        if: steps.step.outputs.step == 'classify'
         env:
-          LIMIT: ${{ github.event.inputs.limit }}
+          LIMIT: ${{ github.event.inputs.limit || '12000' }}
         run: |
           curl -sSL -o /tmp/stats.csv "$WDC"
           python niche/discover.py classify /tmp/stats.csv data/discovery --limit "$LIMIT"
       - name: Check candidates (output private)
-        if: github.event.inputs.step == 'check'
+        if: steps.step.outputs.step == 'check'
         env:
           ONLY: ${{ github.event.inputs.only }}
         run: python niche/discover.py check data/discovery --only "$ONLY"
       - name: Save to private repository
-        if: github.event.inputs.step != 'probe'
+        if: always() && steps.step.outputs.step != 'probe'
         env:
           NICHE: discovery
           NO_DB: "1"
