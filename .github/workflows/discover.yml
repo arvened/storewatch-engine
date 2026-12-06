@@ -1,0 +1,81 @@
+name: Discover shops (private output)
+
+# Finds new online shops for the niches from the open Web Data Commons list of domains that
+# publish schema.org Product markup (extracted from Common Crawl, University of Mannheim).
+# The public log shows only counts; domains and results go to the PRIVATE data repository.
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        description: "probe = look at the source file; classify = sort domains into niches; check = test candidates"
+        type: choice
+        options: [probe, classify, check]
+        default: probe
+      only:
+        description: "check: niche ids (space separated), empty = all"
+        default: ""
+      limit:
+        description: "classify: max domains to open (per run)"
+        default: "6000"
+
+permissions:
+  contents: read
+
+env:
+  DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+  WDC: https://data.dws.informatik.uni-mannheim.de/structureddata/2024-12/quads/classspecific/Product/Product_domain_stats.csv
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get private data
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+          persist-credentials: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Probe (counts only)
+        if: github.event.inputs.step == 'probe'
+        run: |
+          curl -sSL -o /tmp/stats.csv "$WDC"
+          ls -la /tmp/stats.csv | awk '{print "bytes:", $5}'
+          python - <<'PY'
+          import csv, collections
+          f = open('/tmp/stats.csv', newline='', encoding='utf-8', errors='replace')
+          r = csv.reader(f)
+          head = next(r); print("columns:", head)
+          n = 0; tld = collections.Counter(); widths = collections.Counter()
+          sample_types = None
+          for row in r:
+              n += 1; widths[len(row)] += 1
+              if sample_types is None: sample_types = [("num" if c.replace('.','',1).isdigit() else "text") for c in row]
+              d = row[0].strip().lower().rstrip('.')
+              tld[d.rsplit('.', 1)[-1]] += 1
+          print("rows:", n, "row widths:", dict(widths)); print("column types:", sample_types)
+          print("top TLDs:", tld.most_common(25))
+          PY
+      - name: Classify (output private)
+        if: github.event.inputs.step == 'classify'
+        env:
+          LIMIT: ${{ github.event.inputs.limit }}
+        run: |
+          curl -sSL -o /tmp/stats.csv "$WDC"
+          python niche/discover.py classify /tmp/stats.csv data/discovery --limit "$LIMIT"
+      - name: Check candidates (output private)
+        if: github.event.inputs.step == 'check'
+        env:
+          ONLY: ${{ github.event.inputs.only }}
+        run: python niche/discover.py check data/discovery --only "$ONLY"
+      - name: Save to private repository
+        if: github.event.inputs.step != 'probe'
+        env:
+          NICHE: discovery
+          NO_DB: "1"
+        run: bash niche/save.sh
