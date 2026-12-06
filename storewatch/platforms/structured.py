@@ -111,7 +111,7 @@ def collect_urls(client: HttpClient, store: str) -> list[tuple[str, str]]:
     return out[:MAX_URLS]
 
 
-HREF = re.compile(r"""<a\b[^>]*?\bhref\s*=\s*["']([^"'#]+)""", re.I)
+HREF = re.compile(r"""<a\b[^>]*?\bhref\s*=\s*(?:["']([^"'#]+)|([^\s"'#>]+))""", re.I)
 STATIC = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".css", ".js", ".pdf", ".zip", ".xml", ".ico", ".mp4")
 CRAWL_LIMIT = 150           # pages read by the link crawl when sitemaps give no products
 
@@ -119,7 +119,8 @@ CRAWL_LIMIT = 150           # pages read by the link crawl when sitemaps give no
 def _links(html: str, base: str, host: str) -> list[str]:
     """Same-host page links from an HTML page, without query strings, fragments or files."""
     out, seen = [], set()
-    for href in HREF.findall(html or ""):
+    for q, bare in HREF.findall(html or ""):
+        href = q or bare
         u = urljoin(base, href.strip())
         p = urlparse(u)
         if p.scheme not in ("http", "https") or p.netloc.lower() != host:

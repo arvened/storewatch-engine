@@ -284,6 +284,11 @@ class TestStructured(unittest.TestCase):
         self.assertEqual(platform, "structured")
         self.assertGreaterEqual(len(vs), 1)
 
+    def test_crawl_unquoted_links(self):
+        site = FakeSite({"/": (200, "<a href=/produkt/a class=x>a</a>"), "/produkt/a": (200, OG_META)})
+        platform, vs = fetcher(site).fetch("shop.de")
+        self.assertEqual(len(vs), 1)
+
     def test_relative_sitemap_in_robots(self):
         site = FakeSite({"/sm.xml": (200, urlset(["https://shop.de/produkt/a"])), "/produkt/a": (200, OG_META)},
                         robots="User-agent: *\nSitemap: /sm.xml\n")
