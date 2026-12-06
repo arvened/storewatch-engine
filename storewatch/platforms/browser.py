@@ -77,7 +77,9 @@ def render_get(plain_get):
             except Exception:
                 pass                                   # pages with endless polling: take what is there
             status = resp.status if resp else 200
-            return HttpResponse(status, page.content(), dict(resp.headers) if resp else {})
+            hdrs = dict(resp.headers) if resp else {}
+            hdrs["X-Final-URL"] = page.url
+            return HttpResponse(status, page.content(), hdrs)
         except Exception as e:                         # browser error -> treated as a network error
             raise OSError(f"browser: {e}") from e
     return get

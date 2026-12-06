@@ -181,6 +181,9 @@ def crawl(client: HttpClient, store: str, max_pages: int, seeds: list[str] | Non
             home_links = len(links)
             t = re.search(r"<title[^>]*>([^<]{0,80})", resp.body, re.I)
             codes["title:" + (t.group(1).strip() if t else "-")] = len(resp.body)
+            final = urlparse(resp.header("X-Final-URL") or url).netloc.lower()
+            if final and final != host:
+                codes["moved-to:" + final] = 1
         for link in links:
             if link not in queued and link not in fetched and not _is_non_product(link, store):
                 queued.add(link)
