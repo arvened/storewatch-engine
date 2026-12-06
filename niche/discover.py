@@ -203,6 +203,7 @@ def check(out: Path, only: str, per_niche: int = 80) -> None:
                 continue
             n += 1
             jobs.append((url, l, niche, tgt))
+    jobs = jobs[:int(os.environ.get("DISCOVER_CHECK_MAX", "500"))]   # fits in one 6-hour job
     print(f"candidates to check: {len(jobs)}")
 
     def run(job):
