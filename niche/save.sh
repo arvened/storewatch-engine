@@ -13,7 +13,11 @@ if [ -z "${NO_DB:-}" ] && [ -f db-out/storewatch.db.gz ]; then
   git init -q -b "$B"
   git add storewatch.db.gz
   git commit -q -m "db $(date -u +%F)"
-  git push -q -f "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git" "$B" > /dev/null 2>&1 )
+  for i in 1 2 3 4; do
+    git push -q -f "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git" "$B" > /tmp/dbpush.log 2>&1 && exit 0
+    sleep $((i * 10))
+  done
+  echo "database push failed:"; sed "s/${DATA_TOKEN}/***/g" /tmp/dbpush.log | tail -3; exit 1 )
 fi
 # 2) Reports, logs, usage.csv on main: retry; a failed rebase is aborted and merged instead.
 cd data
