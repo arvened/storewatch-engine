@@ -1,0 +1,244 @@
+"""Find new shops for the niches (output goes to the PRIVATE data repository only).
+
+classify  Read the Web Data Commons list of domains that publish schema.org Product markup
+          (Common Crawl, University of Mannheim), keep EU country domains with enough products,
+          open each home page once (robots.txt honoured, EUPriceIndexBot) and sort it into a
+          niche by words in the title, description and menu. Writes discovery/<niche>.txt.
+check     Test candidates with `storewatch check` (same reader as the nightly collection).
+          Readable shops are appended to the niche's store file, marked "# auto <date>".
+
+Public log: counts only, never domains.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures as cf
+import datetime as dt
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from storewatch.http import FetchError, HttpClient  # noqa: E402
+
+EU_TLDS = {"de", "at", "pl", "fr", "it", "es", "nl", "be", "cz", "sk", "se", "dk", "fi", "pt",
+           "ie", "hu", "ro", "gr", "si", "hr", "lt", "lv", "ee", "lu", "bg", "eu"}
+MIN_ENTITIES = 40
+
+# niche type -> words (lower case, matched as substrings of title/description/menu text)
+WORDS = {
+    "chocolate": ["schokolade", "czekolad", "chocolat", "cioccolat", "chocolade", "pralin", "chocolatier", "confiserie"],
+    "tea": ["teeshop", "teehaus", "grüntee", "schwarztee", "herbat", "thé ", "thés", "matcha", "oolong", "theewinkel", "loose leaf", "tè "],
+    "cheese": ["käse", "fromage", "formaggi", "quesos", "kaasmakerij", "kaashandel", "fromagerie", "sery długo", "serowar"],
+    "cosmetics": ["kosmetik", "kosmetyk", "cosmétique", "cosmetici", "cosmética", "cosmetica", "hautpflege", "pielęgnac", "skincare", "soin visage", "maquillage"],
+    "perfume": ["parfum", "perfum", "profum", "eau de toilette", "düfte", "fragrance"],
+    "k-beauty": ["korean skincare", "koreanische", "koreańsk", "coréen", "coreana", "k-beauty", "kbeauty", "korean beauty"],
+    "petfood": ["tierfutter", "hundefutter", "katzenfutter", "karma dla", "croquettes", "animalerie", "crocchette", "pienso", "dierenvoer", "hondenvoer", "zoohandlung", "zoologisch"],
+    "pet-health": ["tierapotheke", "tierarznei", "weterynar", "vétérinaire", "farmacia veterinaria", "dierenapotheek", "parapharmacie animale"],
+    "supplements": ["nahrungsergänzung", "suplement diety", "suplementy", "complément alimentaire", "compléments alimentaires", "integratori", "suplementos", "voedingssupplement", "kosttillskott", "vitamine"],
+    "sports-nutrition": ["sportnahrung", "sporternährung", "odżywki", "whey", "nutrition sportive", "integratori sportivi", "nutrición deportiva", "sportvoeding", "kreatin", "creatine", "protein"],
+    "pharmacy-otc": ["apotheke", "apteka", "pharmacie", "farmacia", "apotheek", "lékárna", "apotek", "parafarmacia"],
+    "contact-lenses": ["kontaktlinsen", "soczewki", "lentilles", "lenti a contatto", "lentillas", "contactlenzen", "kontaktní čočky"],
+    "printer-ink": ["druckerpatronen", "toner", "tusze", "cartouche", "cartucce", "cartuchos", "inktpatronen", "tintenpatronen"],
+    "olive-oil": ["olivenöl", "oliwa z oliwek", "huile d'olive", "olio extravergine", "olio evo", "aceite de oliva", "olijfolie"],
+    "coffee-capsules": ["kaffeekapseln", "kapsułki", "capsules café", "capsule caffè", "cápsulas", "koffiecups", "nespresso kompatib", "compatibles nespresso"],
+    "baby-essentials": ["babyartikel", "windeln", "pieluch", "couches bébé", "pannolini", "pañales", "luiers", "babynahrung", "puériculture", "babyausstattung"],
+    "toys": ["spielwaren", "spielzeug", "zabawki", "jouets", "giocattoli", "juguetes", "speelgoed", "lego"],
+    "trading-cards": ["sammelkarten", "trading card", "pokémon", "pokemon", "magic the gathering", "yu-gi-oh", "one piece card", "brettspiele", "gry planszowe", "jeux de société", "giochi da tavolo", "juegos de mesa"],
+    "sneakers": ["sneaker", "buty sportowe", "baskets", "zapatillas"],
+    "gadgets": ["saugroboter", "robot sprzątający", "aspirateur robot", "robot aspirapolvere", "robot aspirador", "powerbank", "powerstation", "3d-drucker", "drukarki 3d", "imprimante 3d", "e-scooter", "hulajnog", "smart home"],
+    "balcony-solar": ["balkonkraftwerk", "steckersolar", "photovoltaik", "fotowoltaik", "panneaux solaires", "fotovoltaico", "placas solares", "zonnepanelen", "stromspeicher"],
+    "coffee": ["kaffeerösterei", "rösterei", "kaffeebohnen", "palarnia kawy", "kawa ziarnista", "torréfacteur", "torrefazione", "tostadero", "koffiebranderij", "specialty coffee"],
+}
+# niche type -> registry id (or "{cc}" pattern) for readable shops; None = keep as candidate only
+TARGET = {
+    "chocolate": "choco", "tea": "tea", "cheese": "cheese-{cc}", "cosmetics": "cosmetics-{cc}",
+    "perfume": "perfume", "k-beauty": "kbeauty", "petfood": "pet-{cc}", "pet-health": "pet-health",
+    "supplements": "supplements", "sports-nutrition": "sport-{cc}", "pharmacy-otc": "pharmacy-otc",
+    "contact-lenses": "lenses", "printer-ink": "ink-{cc}", "olive-oil": "oil-{cc}",
+    "coffee-capsules": "capsules", "baby-essentials": "baby", "toys": "toys-eu",
+    "trading-cards": "cards", "sneakers": "sneakers", "gadgets": "gadgets", "balcony-solar": "solar-{cc}",
+    "coffee": None,
+}
+CC = {"at": "de", "be": "fr", "eu": "eu"}
+
+
+def page_text(body: str) -> str:
+    t = re.search(r"<title[^>]*>(.*?)</title>", body, re.I | re.S)
+    d = re.search(r"""<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)""", body, re.I)
+    links = re.findall(r"<a\b[^>]*>(.*?)</a>", body[:400000], re.I | re.S)
+    menu = " ".join(re.sub(r"<[^>]+>", " ", x) for x in links[:400])
+    title = html.unescape((t.group(1) if t else "").strip())
+    return title, html.unescape(" ".join([title, d.group(1) if d else "", menu])).lower()
+
+
+def score(text: str, head: str) -> tuple[str | None, int]:
+    best, best_n, second = None, 0, 0
+    for niche, words in WORDS.items():
+        hits = {w for w in words if w in text}
+        n = len(hits) + (2 if any(w in head for w in hits) else 0)
+        if n > best_n:
+            best, second, best_n = niche, best_n, n
+        elif n > second:
+            second = n
+    if best_n >= 3 and best_n > second:
+        return best, best_n
+    return None, best_n
+
+
+def known_hosts(data: Path) -> set[str]:
+    hosts = set()
+    for f in (data / "stores").glob("*.txt"):
+        for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+            m = re.search(r"https?://([^/\s|]+)", line)
+            if m:
+                hosts.add(m.group(1).lower().removeprefix("www."))
+    return hosts
+
+
+def classify(stats: str, out: Path, limit: int) -> None:
+    data = out.parent
+    out.mkdir(parents=True, exist_ok=True)
+    seen_f = out / "seen.txt"
+    seen = set(seen_f.read_text().split()) if seen_f.exists() else set()
+    skip = known_hosts(data) | seen
+    rows = []
+    with open(stats, encoding="utf-8", errors="replace") as f:
+        next(f)
+        for line in f:
+            p = line.split("\t")
+            if len(p) < 3:
+                continue
+            dom = p[0].strip().lower().rstrip(".").removeprefix("www.")
+            if dom.rsplit(".", 1)[-1] not in EU_TLDS or dom in skip:
+                continue
+            try:
+                ent = int(float(p[2]))
+            except ValueError:
+                continue
+            if ent >= MIN_ENTITIES:
+                rows.append((ent, dom))
+    rows.sort(reverse=True)
+    todo = rows[:limit]
+    print(f"EU domains with >= {MIN_ENTITIES} products not yet seen: {len(rows)}; opening {len(todo)}")
+    client_local = __import__("threading").local()
+
+    def one(item):
+        ent, dom = item
+        c = getattr(client_local, "c", None) or HttpClient(delay=0, timeout=12, retries=0)
+        client_local.c = c
+        for base in (f"https://{dom}", f"https://www.{dom}"):
+            try:
+                if not c.allowed(base, base + "/"):
+                    return dom, None, 0, "", ent, "robots"
+                r = c.get(base + "/", accept="text/html")
+            except FetchError:
+                continue
+            if r.status == 200 and r.body:
+                title, text = page_text(r.body)
+                niche, n = score(text, title.lower())
+                return dom, niche, n, title, ent, base
+        return dom, None, 0, "", ent, "noanswer"
+
+    found: dict[str, list[str]] = {}
+    stats_n = {"robots": 0, "noanswer": 0, "unsorted": 0}
+    with cf.ThreadPoolExecutor(24) as ex:
+        for dom, niche, n, title, ent, base in ex.map(one, todo):
+            seen.add(dom)
+            if base in ("robots", "noanswer"):
+                stats_n[base] += 1
+            elif not niche:
+                stats_n["unsorted"] += 1
+            else:
+                cc = dom.rsplit(".", 1)[-1]
+                clean = re.sub(r"[|#\s]+", " ", title)[:70].strip()
+                found.setdefault(niche, []).append(f"{base} | {clean}   # cc={CC.get(cc, cc)} score={n} products={ent}")
+    seen_f.write_text("\n".join(sorted(seen)) + "\n")
+    day = dt.date.today().isoformat()
+    for niche, lines in found.items():
+        f = out / f"{niche}.txt"
+        old = f.read_text(encoding="utf-8").splitlines() if f.exists() else [f"# Кандидаты из Web Data Commons (не проверены). Формат: адрес | заголовок   # страна, баллы, товаров"]
+        f.write_text("\n".join(old + [f"# --- {day}"] + lines) + "\n", encoding="utf-8")
+    print("sorted into niches:", {k: len(v) for k, v in sorted(found.items())})
+    print("not sorted:", stats_n)
+
+
+def registry(data: Path) -> dict:
+    return {n["id"]: n for n in json.loads((data / "niches.json").read_text())["niches"]}
+
+
+def check(out: Path, only: str, per_niche: int = 80) -> None:
+    data = out.parent
+    reg = registry(data)
+    want = set(only.split()) if only.strip() else None
+    day = dt.date.today().isoformat()
+    jobs = []
+    done_f = out / "checked.tsv"
+    done = {l.split("\t")[0] for l in done_f.read_text().splitlines()} if done_f.exists() else set()
+    for f in sorted(out.glob("*.txt")):
+        niche = f.stem
+        if niche not in WORDS:
+            continue
+        rows = [l for l in f.read_text(encoding="utf-8").splitlines() if l.startswith("http")]
+        n = 0
+        for l in rows:
+            url = l.split("|")[0].strip()
+            cc = re.search(r"cc=(\w+)", l).group(1)
+            tgt = TARGET.get(niche)
+            tgt = tgt.replace("{cc}", cc) if tgt else None
+            if want and (tgt not in want and niche not in want):
+                continue
+            if url in done or n >= per_niche:
+                continue
+            n += 1
+            jobs.append((url, l, niche, tgt))
+    print(f"candidates to check: {len(jobs)}")
+
+    def run(job):
+        url, line, niche, tgt = job
+        try:
+            p = subprocess.run([sys.executable, "-m", "storewatch", "check", url], capture_output=True,
+                               text=True, timeout=180, env={**os.environ, "STOREWATCH_BROWSER_PAGES": "15"})
+            ok = p.returncode == 0
+        except subprocess.TimeoutExpired:
+            ok = False
+        return url, line, niche, tgt, ok
+
+    added: dict[str, int] = {}
+    results = []
+    with cf.ThreadPoolExecutor(8) as ex:
+        for url, line, niche, tgt, ok in ex.map(run, jobs):
+            results.append(f"{url}\t{niche}\t{'ok' if ok else 'fail'}\t{day}")
+            if ok and tgt and tgt in reg and reg[tgt].get("stores"):
+                sf = data / reg[tgt]["stores"]
+                name = line.split("|", 1)[1].split("#")[0].strip() or url
+                with sf.open("a", encoding="utf-8") as fh:
+                    fh.write(f"{url} | {name}   # auto {day}: найден в Web Data Commons, check пройден\n")
+                added[tgt] = added.get(tgt, 0) + 1
+    with done_f.open("a", encoding="utf-8") as fh:
+        fh.write("\n".join(results) + ("\n" if results else ""))
+    ok_n = sum(1 for r in results if "\tok\t" in r)
+    print(f"checked {len(results)}, readable {ok_n}; added to store lists: {dict(sorted(added.items()))}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("step", choices=["classify", "check"])
+    ap.add_argument("a")
+    ap.add_argument("b", nargs="?")
+    ap.add_argument("--limit", type=int, default=6000)
+    ap.add_argument("--only", default="")
+    a = ap.parse_args()
+    if a.step == "classify":
+        classify(a.a, Path(a.b), a.limit)
+    else:
+        check(Path(a.a), a.only)
+
+
+if __name__ == "__main__":
+    main()
