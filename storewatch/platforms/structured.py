@@ -84,12 +84,14 @@ def collect_urls(client: HttpClient, store: str) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     seen_urls: set[str] = set()
     found_any = False
+    codes: list[str] = []
     while queue and len(seen_maps) < MAX_SITEMAPS and len(out) < MAX_URLS:
         sm = queue.pop(0)
         if sm in seen_maps or not client.allowed(store, sm):
             continue
         seen_maps.add(sm)
         resp = client.get(sm, accept="application/xml,text/xml")
+        codes.append(str(resp.status))
         if resp.status != 200:
             continue
         children, pages = _parse_sitemap(resp.body)
@@ -103,7 +105,7 @@ def collect_urls(client: HttpClient, store: str) -> list[tuple[str, str]]:
                 seen_urls.add(u)
                 out.append((u, sm))
     if not found_any:
-        raise NotThisPlatform("no sitemap found")
+        raise NotThisPlatform("no sitemap found" + (f" (HTTP {','.join(codes)})" if codes else ""))
     return out[:MAX_URLS]
 
 
@@ -143,6 +145,8 @@ def crawl(client: HttpClient, store: str, max_pages: int, seeds: list[str] | Non
     learned = client.notes.setdefault("learned", {"product": set(), "other": set()})
     reads = 0
     limit = min(CRAWL_LIMIT, max_pages)
+    codes: dict[str, int] = {}
+    home_links = -1
 
     def score(u: str) -> tuple:
         segs = [s for s in urlparse(u).path.split("/") if s]
@@ -158,7 +162,9 @@ def crawl(client: HttpClient, store: str, max_pages: int, seeds: list[str] | Non
         try:
             resp = client.get(url, accept="text/html")
         except FetchError:
+            codes["error"] = codes.get("error", 0) + 1
             continue
+        codes[str(resp.status)] = codes.get(str(resp.status), 0) + 1
         if resp.status != 200:
             continue
         found = products_from_html(resp.body, url)
@@ -167,13 +173,18 @@ def crawl(client: HttpClient, store: str, max_pages: int, seeds: list[str] | Non
             if v.variant_id not in ids:
                 ids.add(v.variant_id)
                 out.append(v)
-        for link in _links(resp.body, url, host):
+        links = _links(resp.body, url, host)
+        if url == start:
+            home_links = len(links)
+        for link in links:
             if link not in queued and link not in fetched and not _is_non_product(link, store):
                 queued.add(link)
                 queue.append(link)
     if queue and out:
         client.notes["truncated"] = True
     client.notes["crawl_pages"] = reads
+    client.notes["crawl_info"] = (f"pages {reads}, HTTP " + ",".join(f"{k}x{v}" for k, v in sorted(codes.items()))
+                                  + (f", home links {home_links}" if home_links >= 0 else ", home not read"))
     return out
 
 
@@ -209,7 +220,8 @@ def fetch(client: HttpClient, store: str, max_pages: int = 300) -> list[Variant]
             raise
         found = crawl(client, store, max_pages)
         if not found:
-            raise NotThisPlatform("no sitemap found; link crawl found no product markup")
+            raise NotThisPlatform("no sitemap found; link crawl found no product markup"
+                                  f" ({client.notes.get('crawl_info', '')})")
         return found
     pairs = [(u, s) for u, s in all_urls if not _is_non_product(u, store)]
     pairs = [(u, s) for u, s in pairs if client.allowed(store, u)]
@@ -302,7 +314,8 @@ def fetch(client: HttpClient, store: str, max_pages: int = 300) -> list[Variant]
             found = crawl(client, store, budget, seeds=sorted(fetched))
             if found:
                 return found
-        raise NotThisPlatform(f"no product markup on {probes} probed pages or via link crawl")
+        raise NotThisPlatform(f"no product markup on {probes} probed pages or via link crawl"
+                              f" ({client.notes.get('crawl_info', '')})")
 
     remaining = [u for g in product_groups for u in groups[g] if u not in fetched]
     for u in remaining:
