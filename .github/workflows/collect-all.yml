@@ -153,6 +153,8 @@ jobs:
           git clone -q --depth 1 -b "db-$NICHE" "$U" db 2>/dev/null \
             || git clone -q --depth 1 -b db "$U" db 2>/dev/null \
             || { mkdir -p db; echo "no database yet"; }
+          # large databases are stored in 90 MB parts (GitHub refuses files over 100 MB)
+          if ls db/storewatch.db.gz.part-* > /dev/null 2>&1; then cat db/storewatch.db.gz.part-* > db/storewatch.db.gz; fi
 
       - name: Check stores (output stays private)
         if: steps.list.outputs.ok == 'true' && github.event.inputs.mode == 'check'
@@ -228,6 +230,8 @@ jobs:
           U="https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git"
           git clone -q --depth 1 -b db-clients "$U" db 2>/dev/null \
             || git clone -q --depth 1 -b db "$U" db 2>/dev/null || mkdir -p db
+          # large databases are stored in 90 MB parts (GitHub refuses files over 100 MB)
+          if ls db/storewatch.db.gz.part-* > /dev/null 2>&1; then cat db/storewatch.db.gz.part-* > db/storewatch.db.gz; fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

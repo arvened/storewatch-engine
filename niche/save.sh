@@ -11,7 +11,12 @@ if [ -z "${NO_DB:-}" ] && [ -f db-out/storewatch.db.gz ]; then
   ( cd db-out
   B="${DB_BRANCH:-db-${NICHE:?}}"
   git init -q -b "$B"
-  git add storewatch.db.gz
+  # GitHub refuses files over 100 MB: store big databases in 90 MB parts (joined again on restore)
+  if [ "$(stat -c %s storewatch.db.gz)" -gt 94371840 ]; then
+    split -b 90m -d -a 2 storewatch.db.gz storewatch.db.gz.part-
+    rm storewatch.db.gz
+  fi
+  git add storewatch.db.gz* 
   git commit -q -m "db $(date -u +%F)"
   for i in 1 2 3 4; do
     git push -q -f "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git" "$B" > /tmp/dbpush.log 2>&1 && exit 0
