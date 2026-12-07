@@ -656,3 +656,13 @@ class BrokenResponse(unittest.TestCase):
         with mock.patch.object(swhttp.urllib.request, "urlopen", return_value=Resp()):
             with self.assertRaises(OSError):
                 swhttp.urllib_get("https://shop.de/", {}, 5)
+
+
+class StoreTimeCap(unittest.TestCase):
+    def test_requests_fail_after_stop_at(self):
+        import time as _t
+        from storewatch.http import HttpClient, FetchError
+        c = HttpClient(http_get=lambda u, h, t: None, delay=0, sleep=lambda s: None)
+        c.stop_at = _t.time() - 1
+        with self.assertRaises(FetchError):
+            c.get("https://shop.de/")

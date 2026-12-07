@@ -63,6 +63,13 @@ def run_cycle(storage: Storage, fetcher: CatalogFetcher,
         if deadline and time.time() > deadline:
             return {"skipped": True, "reason": "пропущен: лимит времени запуска"}
         f = fetcher.clone() if parallel else fetcher
+        # one shop may take at most STOREWATCH_STORE_MAX_MIN minutes (default 45) and never runs
+        # past the run deadline + 15 min, so a single slow shop cannot get the whole run killed
+        cap = time.time() + 60 * float(os.environ.get("STOREWATCH_STORE_MAX_MIN") or 45)
+        if deadline:
+            cap = min(cap, deadline + 15 * 60)
+        if hasattr(f, "client"):
+            f.client.stop_at = cap
         only = [w for w in (st["url_filter"] or "").split(",") if w] if "url_filter" in st.keys() else []
         return _fetch_one(f, st["url"], st["platform"], memory, only or None)
 

@@ -100,6 +100,7 @@ class HttpClient:
         self.requests = 0                        # HTTP requests made (for usage control)
         self._host_delay: dict[str, float] = {}  # Crawl-delay from robots.txt, per host
         self._last: dict[str, float] = {}
+        self.stop_at: float = 0.0                # unix time; past it every request fails (per-store time cap)
 
     def _headers(self, accept: str) -> dict[str, str]:
         return {"User-Agent": USER_AGENT, "Accept": accept}
@@ -117,6 +118,8 @@ class HttpClient:
         self._last[host] = time.monotonic()
 
     def get(self, url: str, accept: str = "application/json") -> HttpResponse:
+        if self.stop_at and time.time() > self.stop_at:
+            raise FetchError("time limit for this store reached (catalogue too slow or too large)")
         attempt = 0
         while True:
             self._throttle(url)
