@@ -212,3 +212,17 @@ jobs:
           git add -A
           git diff --cached --quiet || { git commit -q -m "Coffee usage $(date -u +%F)"; for i in 1 2 3 4 5; do git push -q origin HEAD:data && break; sleep 5; git pull -q --rebase origin data; done; }
           echo done
+      # Rebuild coffee.eupriceindex.com right after fresh data. GitHub's own schedule
+      # for site.yml ran 12+ hours late (08.12) or not at all (09.12); site.yml keeps it as fallback.
+      - name: Rebuild public coffee page
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.DATA_TOKEN }}
+        run: |
+          code=$(curl -s -o /tmp/r.txt -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${PRIVATE_REPO}/actions/workflows/site.yml/dispatches" \
+            -d '{"ref":"main"}')
+          echo "site.yml dispatch: HTTP $code"; cat /tmp/r.txt
+          [ "$code" = "204" ]
