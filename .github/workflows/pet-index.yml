@@ -1,0 +1,59 @@
+name: Pet food public index
+# Builds the public pet-food page (petfood.eupriceindex.com) from the private databases db-pet-<cc>.
+# Output: pages/petfood/index.json + index.html in the private data repo; the Worker eupriceindex-petfood serves it.
+# Aggregates only (country index, segments, brands); no shop names, no single-shop prices in the page or the log.
+
+on:
+  schedule:
+    - cron: "37 11 * * *"     # after the nightly collection
+    - cron: "37 17 * * *"     # second try if the collection ran late
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pet-index
+  cancel-in-progress: false
+
+env:
+  DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: engine
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+      - name: Get databases
+        working-directory: data
+        run: |
+          set -e
+          mkdir -p /tmp/db
+          for c in de fr it es; do
+            git fetch -q --depth 1 origin "db-pet-$c:refs/remotes/origin/db-pet-$c"
+            files=$(git ls-tree --name-only "origin/db-pet-$c" | grep '^storewatch.db.gz' | sort)
+            for f in $files; do git show "origin/db-pet-$c:$f"; done | gunzip > "/tmp/db/$c.db"
+          done
+          ls -la /tmp/db
+      - name: Build page
+        run: |
+          python3 engine/tools/pet_index.py data/pages/petfood \
+            /tmp/db/de.db:pet-de /tmp/db/fr.db:pet-fr /tmp/db/it.db:pet-it /tmp/db/es.db:pet-es
+      - name: Save
+        working-directory: data
+        run: |
+          git config user.name "eupriceindex-bot"
+          git config user.email "eupriceindex-bot@users.noreply.github.com"
+          git add pages/petfood
+          git diff --cached --quiet && exit 0
+          git commit -q -m "petfood page $(date -u +%F)"
+          for i in 1 2 3; do git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0; sleep 10; done
+          exit 1

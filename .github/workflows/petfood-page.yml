@@ -1,0 +1,48 @@
+name: Pet food page (Cloudflare deploy)
+# Deploys cloudflare-petfood/ (public pet-food price page on petfood.eupriceindex.com). Same secrets as feeds-worker.yml.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["cloudflare-petfood/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Secrets present?
+        id: check
+        env:
+          A: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          B: ${{ secrets.FEEDS_READ_TOKEN || secrets.DATA_TOKEN }}
+        run: |
+          if [ -n "$A" ] && [ -n "$B" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::CLOUDFLARE_API_TOKEN or FEEDS_READ_TOKEN not set - nothing to do."; fi
+
+      - if: steps.check.outputs.ok == 'true'
+        uses: actions/checkout@v4
+
+      - if: steps.check.outputs.ok == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Deploy worker and set its secret
+        if: steps.check.outputs.ok == 'true'
+        working-directory: cloudflare-petfood
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          FEEDS_READ_TOKEN: ${{ secrets.FEEDS_READ_TOKEN || secrets.DATA_TOKEN }}
+          ACC: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -e
+          [ -n "$ACC" ] && export CLOUDFLARE_ACCOUNT_ID="$ACC"
+          rc=0; npx --yes wrangler@4 deploy || rc=$?
+          # set the read token even if only the custom domain failed (worker itself is uploaded)
+          printf '%s' "$FEEDS_READ_TOKEN" | npx --yes wrangler@4 secret put GITHUB_TOKEN
+          [ "$rc" = 0 ] && echo "deployed" || { echo "::error::custom domain not attached (see log above)"; exit "$rc"; }
