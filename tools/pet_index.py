@@ -19,7 +19,11 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import brandmatch as B
 
-COUNTRIES = {"DE": "Germany", "FR": "France", "IT": "Italy", "ES": "Spain"}
+NICHE = os.environ.get("NICHE", "petfood")
+ALL = {"PL": "Poland", "DE": "Germany", "FR": "France", "IT": "Italy", "ES": "Spain"}
+COUNTRIES = {k: ALL[k] for k in ({"petfood": ["DE", "FR", "IT", "ES"],
+                                    "cosmetics": ["PL", "DE", "FR", "IT", "ES"]}[NICHE])}
+PLN_EUR = float(os.environ.get("PLN_EUR", "0") or 0)    # euros per złoty (ECB); 0 = Polish shops left out
 MIN_SHOPS = int(os.environ.get("MIN_SHOPS", "5"))
 MIN_PRODUCTS = 10
 NAMES = {"hill s": "Hill's", "hills": "Hill's", "royal canin": "Royal Canin", "purina pro plan": "Purina Pro Plan"}          # brand/segment cell needs this many products in the country
@@ -32,11 +36,38 @@ WET = {"nassfutter", "humide", "umido", "humedo", "humeda", "pate", "patee", "mo
 DRY = {"trockenfutter", "croquettes", "crocchette", "secco", "pienso", "kibble", "dry", "trocken", "croccantini"}
 
 
+COSM = [  # (key, label, words) — first match wins
+    ("perfume", "Perfume", {"parfum", "perfume", "edp", "edt", "toilette", "cologne", "colonia", "perfumy", "perfumowana",
+                             "toaletowa", "profumo", "eau", "extrait", "duft"}),
+    ("sun", "Sun care", {"spf", "sunscreen", "sonnenschutz", "sonnencreme", "solaire", "solare", "solar", "fotoprotector",
+                          "przeciwsloneczny", "sun", "uv"}),
+    ("hair", "Hair care", {"shampoo", "shampooing", "champu", "szampon", "conditioner", "spulung", "apres", "balsamo",
+                            "odzywka", "hair", "haar", "cheveux", "capelli", "cabello", "wlosow", "acondicionador"}),
+    ("makeup", "Make-up", {"mascara", "lipstick", "lippenstift", "rossetto", "pintalabios", "foundation", "fondotinta",
+                            "fond", "concealer", "eyeliner", "rouge", "blush", "puder", "poudre", "cipria", "polvos",
+                            "podklad", "tusz", "pomadka", "lip", "eyeshadow", "lidschatten", "ombretto", "nagellack",
+                            "vernis", "smalto", "esmalte", "lakier"}),
+    ("body", "Body care", {"body", "korper", "corps", "corpo", "cuerpo", "ciala", "shower", "dusche", "douche", "doccia",
+                            "ducha", "deo", "deodorant", "desodorante", "deodorante", "hand", "mains", "mani", "manos", "rak"}),
+    ("face", "Face care", {"serum", "toner", "tonic", "creme", "cream", "crema", "krem", "gesicht", "visage", "viso",
+                            "facial", "twarzy", "cleanser", "reinigung", "nettoyant", "detergente", "limpiador", "eye",
+                            "augen", "yeux", "occhi", "ojos", "oczy", "mask", "maske", "masque", "maschera", "mascarilla",
+                            "maseczka", "essence", "ampoule", "pad", "pads", "fluid", "fluide", "fluido"}),
+]
+
+
 def segment(title):
     w = set(B.re.findall(r"[a-z]+", B.unaccent(title.lower())))
+    if NICHE == "cosmetics":
+        return next((k for k, _, words in COSM if w & words), None)
     animal = "cat" if w & CAT and not w & DOG else "dog" if w & DOG and not w & CAT else None
     kind = "wet" if w & WET and not w & DRY else "dry" if w & DRY and not w & WET else None
-    return animal, kind
+    return f"{animal}-{kind}" if animal and kind else None
+
+
+SEGMENTS = {"petfood": [("dog-dry", "Dog — dry food"), ("dog-wet", "Dog — wet food"),
+                        ("cat-dry", "Cat — dry food"), ("cat-wet", "Cat — wet food")],
+            "cosmetics": [(k, l) for k, l, _ in COSM]}[NICHE]
 
 
 JUNK_TITLES = {"inicio", "home", "accueil", "startseite", "start", "home page"}
@@ -73,6 +104,11 @@ def load(pairs):
                 latest[url] = sid
         for url, sid in latest.items():
             cc = B.country(url, market)
+            rate = 1.0
+            if cc == "PL":
+                if not PLN_EUR:
+                    continue
+                rate = PLN_EUR
             for title, vt, vendor, price, comp, avail, gtin in c.execute(
                     "select product_title, variant_title, vendor, price, compare_at_price, available, gtin "
                     "from variants where snapshot_id=?", (sid,)):
@@ -80,7 +116,7 @@ def load(pairs):
                     continue
                 full = f"{title or ''} {'' if (vt or '').lower() in ('default title', 'default') else vt or ''}".strip()
                 raw.append((B.norm_brand(clean_vendor(vendor, title)), url, cc, (gtin or "").strip(),
-                            "" if junk_title(full) else full, float(price), comp or 0))
+                            "" if junk_title(full) else full, float(price) * rate, (comp or 0) * rate))
     known = Counter(r[0] for r in raw if r[0] not in B.SKIP_BRAND and len(r[0]) >= 3)
     known = sorted((b for b, n in known.items() if n >= 5), key=len, reverse=True)
     rows = []
@@ -100,20 +136,27 @@ def load(pairs):
 def human_size(sz):
     out = []
     for t in sz:
-        m = B.re.match(r"(?:(\d+)x)?([\d.]+)g$", t)
+        m = B.re.match(r"(?:(\d+)x)?([\d.]+)(g|ml)$", t)
         if not m:
             return ""
-        n, g = m.group(1), float(m.group(2))
-        w = f"{g / 1000:g} kg" if g >= 1000 else f"{g:g} g"
+        n, g, u = m.group(1), float(m.group(2)), m.group(3)
+        w = (f"{g / 1000:g} kg" if g >= 1000 else f"{g:g} g") if u == "g" else (f"{g / 1000:g} l" if g >= 1000 else f"{g:g} ml")
         out.append(f"{n} × {w}" if n else w)
     return " + ".join(out)
 
 
 def label(title, size):
     t = B.re.sub(r"\s+", " ", title).strip()
-    t = B.re.sub(r"\s*[-–]?\s*(\d+\s*[x×]\s*)?\d+([,.]\d+)?\s*(kg|g|gr)\b.*$", "", t, flags=B.re.I)
+    t = B.re.sub(r"\s*[-–]?\s*(\d+\s*[x×]\s*)?\d+([,.]\d+)?\s*(kg|g|gr|ml|l)\b.*$", "", t, flags=B.re.I)
     t = t[:48].rstrip(" -–,") + ("…" if len(t) > 48 else "")
     return f"{t}, {size}" if size else t
+
+
+def stem(url):
+    """Retailer name from the shop address: www.zooplus.de and zooplus.fr -> zooplus."""
+    h = url.split("//", 1)[-1].split("/", 1)[0].lower()
+    parts = [p for p in h.split(".") if p not in ("www", "shop")]
+    return parts[-2] if len(parts) >= 2 else parts[0]
 
 
 def refine(cl):
@@ -145,6 +188,13 @@ def refine(cl):
 
 def load_rows(pairs):
     rows = [r for r in load(pairs) if r[2] in COUNTRIES]
+    # retailers with shops in 3+ of the countries usually copy one price list across them:
+    # they would pull every country towards their own price, so the country level leaves them out
+    cc_of = defaultdict(set)
+    for r in rows:
+        cc_of[stem(r[1])].add(r[2])
+    multi = {k for k, v in cc_of.items() if len(v) >= 3}
+    rows = [r for r in rows if stem(r[1]) not in multi]
     # a barcode used for several pack sizes in one shop is a parent code, not a product code
     sizes = defaultdict(set)
     for r in rows:
@@ -157,6 +207,22 @@ def load_rows(pairs):
 def build(pairs):
     rows = load_rows(pairs)
     clusters = [p for cl in B.cluster(rows) for p in refine(cl)]
+    if PLN_EUR:
+        # a .pl shop may show euros: its converted prices then sit at ~1/4 of the same products elsewhere
+        ratio = defaultdict(list)
+        for cl in clusters:
+            other = [r[7] for r in cl if r[2] != "PL"]
+            if not other:
+                continue
+            m = st.median(other)
+            for r in cl:
+                if r[2] == "PL":
+                    ratio[r[1]].append(r[7] / m)
+        euro = {u for u, v in ratio.items() if len(v) >= 5 and st.median(v) < 0.45}
+        if euro:
+            fix = lambda r: (*r[:7], r[7] / PLN_EUR, r[8] / PLN_EUR, r[9]) if r[1] in euro else r
+            rows = [fix(r) for r in rows]
+            clusters = [[fix(r) for r in cl] for cl in clusters]
     shops_total = defaultdict(set)
     for r in rows:
         shops_total[r[2]].add(r[1])
@@ -173,8 +239,11 @@ def build(pairs):
             best[r[2]][r[1]] = min(r[7], best[r[2]].get(r[1], 1e12))
         if len(best) < 2:
             continue
-        if not any(r[4] and all(x.endswith("g") for x in r[4]) for r in cl):
-            continue                       # food only: pack size in g/kg (drops beds, toys, aquarium liquids)
+        unit = ("g",) if NICHE == "petfood" else ("ml", "g")
+        if not any(r[4] and all(x.endswith(unit) for x in r[4]) for r in cl):
+            continue   # food only (g/kg) / cosmetics with a stated size (ml/g): drops beds, toys, sets, accessories
+        if len({stem(u) for v in best.values() for u in v}) < 2:
+            continue   # one chain's .de/.fr/.it shops only: that is one retailer's policy, not a market level
         price = {cc: st.median(v.values()) for cc, v in best.items()}
         if max(price.values()) / min(price.values()) >= 3:     # almost surely a size mismatch
             continue
@@ -182,9 +251,9 @@ def build(pairs):
         if not names:
             continue
         title = Counter(names).most_common(1)[0][0]
-        a, k = segment(" ".join(r[9] for r in cl))
+        seg = segment(" ".join(r[9] for r in cl))
         sz = Counter(r[4] for r in cl if r[4]).most_common(1)
-        products.append((cl[0][0], a, k, price, {cc: set(v) for cc, v in best.items()}, title,
+        products.append((cl[0][0], seg, None, price, {cc: set(v) for cc, v in best.items()}, title,
                          human_size(sz[0][0]) if sz else ""))
 
     def index(prods):
@@ -218,11 +287,10 @@ def build(pairs):
         return out
 
     segs = []
-    for a in ("dog", "cat"):
-        for k in ("dry", "wet"):
-            c = cells([p for p in products if p[1] == a and p[2] == k])
-            if c:
-                segs.append({"animal": a, "kind": k, "countries": c})
+    for key, lab in SEGMENTS:
+        c = cells([p for p in products if p[1] == key])
+        if c:
+            segs.append({"key": key, "label": lab, "countries": c})
     by_brand = defaultdict(list)
     for p in products:
         by_brand[p[0]].append(p)
@@ -242,7 +310,11 @@ def build(pairs):
         if p[0] in seen and len(examples) < 4:
             continue                      # one example per brand first
         seen.add(p[0])
-        examples.append({"product": label(p[5], p[6]), "brand": NAMES.get(p[0], p[0].title()),
+        bname = NAMES.get(p[0], p[0].title())
+        lab = label(p[5], p[6])
+        if B.unaccent(p[0]) not in B.unaccent(lab.lower()):
+            lab = f"{bname} — {lab}"
+        examples.append({"product": lab, "brand": bname,
                          "price_eur": {cc: round(p[3][cc], 2) for cc in sorted(publish) if cc in p[3]}})
         if len(examples) >= 6:
             break
@@ -260,7 +332,8 @@ def build(pairs):
             "discount_share_pct": round(disc[cc][0] / disc[cc][1] * 100) if disc[cc][1] and cc in publish else None,
         })
     return {
-        "niche": "petfood",
+        "niche": NICHE,
+        "pln_eur": PLN_EUR or None,
         "updated": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
         "min_shops": MIN_SHOPS,
         "matched_products": len(products),
@@ -277,7 +350,8 @@ def main():
     data = build(pairs)
     with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
-    page = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pet_index_page.html")
+    page = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        {"petfood": "pet_index_page.html", "cosmetics": "cosmetics_index_page.html"}[NICHE])
     if os.path.exists(page):
         with open(page, encoding="utf-8") as f:
             html = f.read().replace("/*DATA*/null", json.dumps(data, ensure_ascii=False))

@@ -18,7 +18,7 @@ table{border-collapse:collapse;width:100%;font-size:.92rem;margin:.6em 0}th,td{t
 th{font-weight:600}td.n,th.n{text-align:right;white-space:nowrap}.wrap{overflow-x:auto}
 .cta{display:inline-block;background:var(--acc);color:var(--bg);padding:10px 16px;border-radius:6px;text-decoration:none;font-weight:600}
 footer{margin-top:3em;font-size:.85rem;color:var(--mut);border-top:1px solid var(--line);padding-top:1em}</style></head><body><main>
-<nav><b><a href="https://eupriceindex.com/">EU Price Index</a></b><a href="https://eupriceindex.com/brands/">For brands</a><a href="https://eupriceindex.com/sample-report/">Sample report</a><a href="https://eupriceindex.com/chocolate/">Chocolate</a><a href="https://coffee.eupriceindex.com/">Coffee</a><b><a href="/">Pet food</a></b><a href="https://eupriceindex.com/editorial-policy/">Method</a></nav>
+<nav><b><a href="https://eupriceindex.com/">EU Price Index</a></b><a href="https://eupriceindex.com/brands/">For brands</a><a href="https://eupriceindex.com/sample-report/">Sample report</a><a href="https://eupriceindex.com/chocolate/">Chocolate</a><a href="https://coffee.eupriceindex.com/">Coffee</a><b><a href="/">Pet food</a></b><a href="https://beauty.eupriceindex.com/">Beauty</a><a href="https://eupriceindex.com/editorial-policy/">Method</a></nav>
 <h1>Pet food prices in Europe: the same product, country by country</h1>
 <p id="lead" class="mut"></p>
 <h2>Price level by country</h2>
@@ -45,7 +45,7 @@ footer{margin-top:3em;font-size:.85rem;color:var(--mut);border-top:1px solid var
 const D=/*DATA*/null;
 const $=id=>document.getElementById(id), e=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const pct=v=>v==null?"—":(v>0?"+":"")+v.toFixed(1)+"%", cls=v=>v==null?"":v>0?"up":v<0?"dn":"";
-const NAME={DE:"Germany",FR:"France",IT:"Italy",ES:"Spain"};
+const NAME={PL:"Poland",DE:"Germany",FR:"France",IT:"Italy",ES:"Spain"};
 const pub=D.countries.filter(c=>c.published).map(c=>c.code);
 $("upd").textContent=D.updated; $("minshops").textContent=D.min_shops;
 $("lead").textContent=`${D.matched_products} products matched across countries. Updated daily; last update ${D.updated}.`;
@@ -57,8 +57,9 @@ function table(title,note,rows,first){
  return `<h2>${title}</h2><p class="mut">${note}</p><div class="wrap"><table><tr><th>${first}</th>${pub.map(c=>`<th class="n">${NAME[c]}</th>`).join("")}</tr>`+
  rows.map(r=>`<tr><td>${e(r.label)}</td>${pub.map(c=>{const x=r.countries[c];return `<td class="n ${x?cls(x.index_pct):""}">${x?pct(x.index_pct):"—"}</td>`}).join("")}</tr>`).join("")+`</table></div>`;}
 const SEG={dog:"Dog",cat:"Cat",dry:"dry food",wet:"wet food"};
-$("segs").innerHTML=table("By type of food","Same method, only products of that type (at least 10 products per cell).",D.segments.map(s=>({label:`${SEG[s.animal]} — ${SEG[s.kind]}`,countries:s.countries})),"Food");
+$("segs").innerHTML=table("By type of food","Same method, only products of that type (at least 10 products per cell).",D.segments.map(s=>({label:s.label,countries:s.countries})),"Food");
 $("brands").innerHTML=table("By brand","Brands with at least 10 matched products in two or more countries.",D.brands.map(b=>({label:b.brand,countries:b.countries})),"Brand");
-if(D.examples.length&&pub.length>1)$("ex").innerHTML=`<h2>Examples: the same bag, different country</h2><p class="mut">Typical price across shops in each country, today.</p><div class="wrap"><table><tr><th>Product</th>${pub.map(c=>`<th class="n">${NAME[c]}</th>`).join("")}</tr>`+
- D.examples.map(x=>`<tr><td>${e(x.product)}</td>${pub.map(c=>`<td class="n">${x.price_eur[c]!=null?"€"+x.price_eur[c].toFixed(2):"—"}</td>`).join("")}</tr>`).join("")+`</table></div>`;
+const exc=pub.filter(c=>D.examples.some(x=>x.price_eur[c]!=null));
+if(D.examples.length&&exc.length>1)$("ex").innerHTML=`<h2>Examples: the same bag, different country</h2><p class="mut">Typical price across shops in each country, today.</p><div class="wrap"><table><tr><th>Product</th>${exc.map(c=>`<th class="n">${NAME[c]}</th>`).join("")}</tr>`+
+ D.examples.map(x=>`<tr><td style="min-width:9em">${e(x.product)}</td>${exc.map(c=>`<td class="n">${x.price_eur[c]!=null?"€"+x.price_eur[c].toFixed(2):"—"}</td>`).join("")}</tr>`).join("")+`</table></div>`;
 </script></body></html>

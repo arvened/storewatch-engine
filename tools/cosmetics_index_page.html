@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beauty and perfume prices in Europe: the same product, country by country — EU Price Index</title>
+<meta name="description" content="Are perfume, skincare and make-up cheaper in Poland, Germany, France, Italy or Spain? We compare the same products across online beauty shops every day.">
+<link rel="canonical" href="https://beauty.eupriceindex.com/">
+<style>:root{--fg:#1d1d1f;--mut:#6b6b70;--bg:#fff;--card:#f6f4f1;--line:#e3dfd9;--acc:#5a3a22;--up:#a33a2a;--dn:#2f6b3a}
+@media(prefers-color-scheme:dark){:root{--fg:#eee;--mut:#a3a3a8;--bg:#161514;--card:#211f1d;--line:#34312e;--acc:#d9a77a;--up:#e48a7a;--dn:#8cc796}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--fg);background:var(--bg)}
+main{max-width:760px;margin:0 auto;padding:24px 16px 48px}h1{font-size:1.6rem;line-height:1.25;margin:.2em 0 .4em}
+h2{font-size:1.15rem;margin:2em 0 .5em}.mut{color:var(--mut);font-size:.9rem}a{color:var(--acc)}
+nav{font-size:.9rem;margin-bottom:1.2em}nav a{margin-right:14px;text-decoration:none}nav b a{color:var(--fg)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:1em}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.card h3{margin:0 0 .2em;font-size:1rem}.big{font-size:1.6rem;font-weight:700}.off{opacity:.6}
+.up{color:var(--up)}.dn{color:var(--dn)}
+table{border-collapse:collapse;width:100%;font-size:.92rem;margin:.6em 0}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+th{font-weight:600}td.n,th.n{text-align:right;white-space:nowrap}.wrap{overflow-x:auto}
+.cta{display:inline-block;background:var(--acc);color:var(--bg);padding:10px 16px;border-radius:6px;text-decoration:none;font-weight:600}
+footer{margin-top:3em;font-size:.85rem;color:var(--mut);border-top:1px solid var(--line);padding-top:1em}</style></head><body><main>
+<nav><b><a href="https://eupriceindex.com/">EU Price Index</a></b><a href="https://eupriceindex.com/brands/">For brands</a><a href="https://eupriceindex.com/sample-report/">Sample report</a><a href="https://eupriceindex.com/chocolate/">Chocolate</a><a href="https://coffee.eupriceindex.com/">Coffee</a><a href="https://petfood.eupriceindex.com/">Pet food</a><b><a href="/">Beauty</a></b><a href="https://eupriceindex.com/editorial-policy/">Method</a></nav>
+<h1>Beauty and perfume prices in Europe: the same product, country by country</h1>
+<p id="lead" class="mut"></p>
+<h2>Price level by country</h2>
+<p class="mut">How much the same products cost in each country compared with the average of the countries shown. Minus = cheaper.</p>
+<div class="grid" id="countries"></div>
+<div id="segs"></div>
+<div id="brands"></div>
+<div id="ex"></div>
+<h2>Are you a beauty or fragrance brand?</h2>
+<p>See how every online shop in Europe prices your products — the gap between shops, discounts and price levels by country. The first report is free.</p>
+<p><a class="cta" href="https://eupriceindex.com/brands/">Get a free report for your brand</a></p>
+<h2>How we calculate</h2>
+<ul class="mut">
+<li>Every day we read the public prices of online beauty and perfume shops in Poland, Germany, France, Italy and Spain. In-stock offers only, prices including VAT, delivery not included; Polish prices converted from złoty at the European Central Bank rate.</li>
+<li>The same product is matched across shops by barcode, or by brand, size (ml/g) and product words in several languages. Sets, minis and products without a stated size are left out.</li>
+<li>A product counts when it is sold in at least two of the countries shown. Its price in a country is the median of the shops' prices there. Retailers with shops in three or more of these countries are left out of the country level, because they often copy one price list everywhere.</li>
+<li>Country level = the typical (median) difference between the country's price and the average across countries, over all its products.</li>
+<li>A country is shown only when at least <span id="minshops">5</span> shops with matched products support it. Shop names and single-shop prices are never published.</li>
+<li>We respect robots.txt and never bypass bot protection. <a href="https://eupriceindex.com/bot/">About our crawler</a>.</li>
+</ul>
+<footer>EU Price Index · updated <span id="upd"></span> · <a href="/index.json">data (JSON)</a> · <a href="https://eupriceindex.com/brands/">For brands</a> · <a href="https://eupriceindex.com/editorial-policy/">Method &amp; editorial policy</a> · <a href="https://eupriceindex.com/privacy/">Privacy</a> · <a href="mailto:partners@eupriceindex.com">partners@eupriceindex.com</a></footer>
+</main>
+<script>
+const D=/*DATA*/null;
+const $=id=>document.getElementById(id), e=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const pct=v=>v==null?"—":(v>0?"+":"")+v.toFixed(1)+"%", cls=v=>v==null?"":v>0?"up":v<0?"dn":"";
+const NAME={PL:"Poland",DE:"Germany",FR:"France",IT:"Italy",ES:"Spain"};
+const pub=D.countries.filter(c=>c.published).map(c=>c.code);
+$("upd").textContent=D.updated; $("minshops").textContent=D.min_shops;
+$("lead").textContent=`${D.matched_products} products matched across countries. Updated daily; last update ${D.updated}.`;
+$("countries").innerHTML=D.countries.map(c=>c.published
+ ?`<div class="card"><h3>${e(c.name)}</h3><div class="big ${cls(c.index_pct)}">${pct(c.index_pct)}</div><div class="mut">${c.products} products · ${c.discount_share_pct}% of offers on sale</div></div>`
+ :`<div class="card off"><h3>${e(c.name)}</h3><div class="big">…</div><div class="mut">Collecting: not enough shops yet (${D.min_shops} needed)</div></div>`).join("");
+function table(title,note,rows,first){
+ if(!rows.length)return"";
+ return `<h2>${title}</h2><p class="mut">${note}</p><div class="wrap"><table><tr><th>${first}</th>${pub.map(c=>`<th class="n">${NAME[c]}</th>`).join("")}</tr>`+
+ rows.map(r=>`<tr><td>${e(r.label)}</td>${pub.map(c=>{const x=r.countries[c];return `<td class="n ${x?cls(x.index_pct):""}">${x?pct(x.index_pct):"—"}</td>`}).join("")}</tr>`).join("")+`</table></div>`;}
+const SEG={dog:"Dog",cat:"Cat",dry:"dry food",wet:"wet food"};
+$("segs").innerHTML=table("By category","Same method, only products of that category (at least 10 products per cell).",D.segments.map(s=>({label:s.label,countries:s.countries})),"Category");
+$("brands").innerHTML=table("By brand","Brands with at least 10 matched products in two or more countries.",D.brands.map(b=>({label:b.brand,countries:b.countries})),"Brand");
+const exc=pub.filter(c=>D.examples.some(x=>x.price_eur[c]!=null));
+if(D.examples.length&&exc.length>1)$("ex").innerHTML=`<h2>Examples: the same product, different country</h2><p class="mut">Typical price across shops in each country, today.</p><div class="wrap"><table><tr><th>Product</th>${exc.map(c=>`<th class="n">${NAME[c]}</th>`).join("")}</tr>`+
+ D.examples.map(x=>`<tr><td style="min-width:9em">${e(x.product)}</td>${exc.map(c=>`<td class="n">${x.price_eur[c]!=null?"€"+x.price_eur[c].toFixed(2):"—"}</td>`).join("")}</tr>`).join("")+`</table></div>`;
+</script></body></html>

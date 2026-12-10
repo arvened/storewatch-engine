@@ -1,4 +1,4 @@
-name: Pet food public index
+name: Public niche pages (pet food, beauty)
 # Builds the public pet-food page (petfood.eupriceindex.com) from the private databases db-pet-<cc>.
 # Output: pages/petfood/index.json + index.html in the private data repo; the Worker eupriceindex-petfood serves it.
 # Aggregates only (country index, segments, brands); no shop names, no single-shop prices in the page or the log.
@@ -37,23 +37,33 @@ jobs:
         run: |
           set -e
           mkdir -p /tmp/db
-          for c in de fr it es; do
-            git fetch -q --depth 1 origin "db-pet-$c:refs/remotes/origin/db-pet-$c"
-            files=$(git ls-tree --name-only "origin/db-pet-$c" | grep '^storewatch.db.gz' | sort)
-            for f in $files; do git show "origin/db-pet-$c:$f"; done | gunzip > "/tmp/db/$c.db"
+          for n in pet-de pet-fr pet-it pet-es cosmetics-pl cosmetics-de cosmetics-fr cosmetics-it cosmetics-es kbeauty perfume; do
+            git fetch -q --depth 1 origin "db-$n:refs/remotes/origin/db-$n"
+            files=$(git ls-tree --name-only "origin/db-$n" | grep '^storewatch.db.gz' | sort)
+            for f in $files; do git show "origin/db-$n:$f"; done | gunzip > "/tmp/db/$n.db"
           done
           ls -la /tmp/db
-      - name: Build page
+      - name: ECB rate for złoty
         run: |
-          python3 engine/tools/pet_index.py data/pages/petfood \
-            /tmp/db/de.db:pet-de /tmp/db/fr.db:pet-fr /tmp/db/it.db:pet-it /tmp/db/es.db:pet-es
+          r=$(curl -fsS https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml | grep -o "currency='PLN' rate='[0-9.]*'" | grep -o "[0-9.]*'$" | tr -d "'")
+          echo "PLN per EUR: $r"
+          [ -n "$r" ] && echo "PLN_EUR=$(python3 -c "print(1/$r)")" >> "$GITHUB_ENV" || echo "::warning::no ECB rate, Polish shops left out"
+      - name: Build pet food page
+        run: |
+          NICHE=petfood python3 engine/tools/pet_index.py data/pages/petfood \
+            /tmp/db/pet-de.db:pet-de /tmp/db/pet-fr.db:pet-fr /tmp/db/pet-it.db:pet-it /tmp/db/pet-es.db:pet-es
+      - name: Build beauty page
+        run: |
+          NICHE=cosmetics python3 engine/tools/pet_index.py data/pages/beauty \
+            /tmp/db/cosmetics-pl.db:cosmetics-pl /tmp/db/cosmetics-de.db:cosmetics-de /tmp/db/cosmetics-fr.db:cosmetics-fr \
+            /tmp/db/cosmetics-it.db:cosmetics-it /tmp/db/cosmetics-es.db:cosmetics-es /tmp/db/kbeauty.db:kbeauty /tmp/db/perfume.db:perfume
       - name: Save
         working-directory: data
         run: |
           git config user.name "eupriceindex-bot"
           git config user.email "eupriceindex-bot@users.noreply.github.com"
-          git add pages/petfood
+          git add pages/petfood pages/beauty
           git diff --cached --quiet && exit 0
-          git commit -q -m "petfood page $(date -u +%F)"
+          git commit -q -m "niche pages $(date -u +%F)"
           for i in 1 2 3; do git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0; sleep 10; done
           exit 1
