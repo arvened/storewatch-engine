@@ -193,7 +193,8 @@ def load_rows(pairs):
     cc_of = defaultdict(set)
     for r in rows:
         cc_of[stem(r[1])].add(r[2])
-    multi = {k for k, v in cc_of.items() if len(v) >= 3}
+    multi = {k for k, v in cc_of.items() if len(v) >= 3} if NICHE == "cosmetics" else set()
+    # (pet food: zooplus/bitiba set prices per country, so they stay; beauty: perfume chains copy one list)
     rows = [r for r in rows if stem(r[1]) not in multi]
     # a barcode used for several pack sizes in one shop is a parent code, not a product code
     sizes = defaultdict(set)
