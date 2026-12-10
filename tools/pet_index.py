@@ -21,7 +21,8 @@ import brandmatch as B
 
 COUNTRIES = {"DE": "Germany", "FR": "France", "IT": "Italy", "ES": "Spain"}
 MIN_SHOPS = int(os.environ.get("MIN_SHOPS", "5"))
-MIN_PRODUCTS = 10          # brand/segment cell needs this many products in the country
+MIN_PRODUCTS = 10
+NAMES = {"hill s": "Hill's", "hills": "Hill's", "royal canin": "Royal Canin", "purina pro plan": "Purina Pro Plan"}          # brand/segment cell needs this many products in the country
 CAT = {"cat", "katze", "katzen", "chat", "chats", "gatto", "gatti", "gato", "gatos", "kitten", "chaton", "gattino"}
 DOG = {"dog", "hund", "hunde", "chien", "chiens", "cane", "cani", "perro", "perros", "puppy", "chiot", "cucciolo",
        "cachorro", "welpe", "welpen"}
@@ -36,6 +37,27 @@ def segment(title):
     animal = "cat" if w & CAT and not w & DOG else "dog" if w & DOG and not w & CAT else None
     kind = "wet" if w & WET and not w & DRY else "dry" if w & DRY and not w & WET else None
     return animal, kind
+
+
+JUNK_TITLES = {"inicio", "home", "accueil", "startseite", "start", "home page"}
+
+
+def junk_title(t):
+    return (t or "").strip().lower() in JUNK_TITLES
+
+
+def clean_vendor(vendor, title):
+    """The generic reader sometimes stores a URL, a label or the whole title in the brand field."""
+    v = (vendor or "").strip()
+    if "#brand-" in v:
+        return v.split("#brand-", 1)[1].replace("-", " ")
+    if v.startswith("http"):
+        slug = v.rstrip("/").rsplit("/", 1)[-1]
+        return slug.replace("-", " ") if slug and len(slug) <= 30 else ""
+    if v.lower() in ("codigo ean", "ean", "gtin", "brand", "marca", "marque", "marke") or len(v) > 40 \
+            or (title and v.lower() == title.strip().lower()):
+        return ""
+    return v
 
 
 def load(pairs):
@@ -57,24 +79,84 @@ def load(pairs):
                 if not price or price <= 0 or not avail:
                     continue
                 full = f"{title or ''} {'' if (vt or '').lower() in ('default title', 'default') else vt or ''}".strip()
-                raw.append((B.norm_brand(vendor), url, cc, (gtin or "").strip(), full, float(price), comp or 0))
+                raw.append((B.norm_brand(clean_vendor(vendor, title)), url, cc, (gtin or "").strip(),
+                            "" if junk_title(full) else full, float(price), comp or 0))
     known = Counter(r[0] for r in raw if r[0] not in B.SKIP_BRAND and len(r[0]) >= 3)
     known = sorted((b for b, n in known.items() if n >= 5), key=len, reverse=True)
     rows = []
     for b, url, cc, gtin, full, price, comp in raw:
         if b in B.SKIP_BRAND or len(b) < 2:
-            t = " " + B.unaccent(full.lower()) + " "
+            t = " " + " ".join(B.re.findall(r"[a-z0-9]+", B.unaccent(full.lower()))) + " "
             b = next((k for k in known if f" {k} " in t), "")
             if not b:
                 continue
+        if not full and not gtin:
+            continue
         s, n, tk = B.parse(full, b)
         rows.append((b, url, cc, gtin, s, n, tk, price, comp, full[:90]))
     return rows
 
 
-def build(pairs):
+def human_size(sz):
+    out = []
+    for t in sz:
+        m = B.re.match(r"(?:(\d+)x)?([\d.]+)g$", t)
+        if not m:
+            return ""
+        n, g = m.group(1), float(m.group(2))
+        w = f"{g / 1000:g} kg" if g >= 1000 else f"{g:g} g"
+        out.append(f"{n} × {w}" if n else w)
+    return " + ".join(out)
+
+
+def label(title, size):
+    t = B.re.sub(r"\s+", " ", title).strip()
+    t = B.re.sub(r"\s*[-–]?\s*(\d+\s*[x×]\s*)?\d+([,.]\d+)?\s*(kg|g|gr)\b.*$", "", t, flags=B.re.I)
+    t = t[:48].rstrip(" -–,") + ("…" if len(t) > 48 else "")
+    return f"{t}, {size}" if size else t
+
+
+def refine(cl):
+    """Split a cluster so that each part has one barcode at most and one pack size.
+    Rows: (brand, url, cc, gtin, sizes, nums, tokens, price, compare, title)."""
+    parts = defaultdict(list)
+    loose = []
+    for r in cl:
+        (parts[("g", r[3])] if r[3] else loose).append(r)
+    size_of = {}
+    for k, rs in parts.items():
+        sz = Counter(r[4] for r in rs if r[4]).most_common(1)
+        size_of[k] = sz[0][0] if sz else None
+    for r in loose:
+        if not r[4]:
+            continue                       # no barcode and no size: cannot be placed safely
+        hits = [k for k, sz in size_of.items() if sz == r[4]]
+        parts[hits[0] if len(hits) == 1 else ("s", r[4])].append(r)
+    out = []
+    for k, rs in parts.items():
+        sz = size_of.get(k) or (k[1] if k[0] == "s" else None)
+        rs = [r for r in rs if not r[4] or not sz or r[4] == sz]   # drop rows with another pack size
+        if sz is None and k[0] == "g":
+            rs = [r for r in rs if r[3]]                           # barcode-only group
+        if rs:
+            out.append(rs)
+    return out
+
+
+def load_rows(pairs):
     rows = [r for r in load(pairs) if r[2] in COUNTRIES]
-    clusters = B.cluster(rows)
+    # a barcode used for several pack sizes in one shop is a parent code, not a product code
+    sizes = defaultdict(set)
+    for r in rows:
+        if r[3] and r[4]:
+            sizes[(r[1], r[3])].add(r[4])
+    bad = {k[1] for k, v in sizes.items() if len(v) > 1}
+    return [r if r[3] not in bad else (r[0], r[1], r[2], "", *r[4:]) for r in rows]
+
+
+def build(pairs):
+    rows = load_rows(pairs)
+    clusters = [p for cl in B.cluster(rows) for p in refine(cl)]
     shops_total = defaultdict(set)
     for r in rows:
         shops_total[r[2]].add(r[1])
@@ -91,12 +173,19 @@ def build(pairs):
             best[r[2]][r[1]] = min(r[7], best[r[2]].get(r[1], 1e12))
         if len(best) < 2:
             continue
+        if not any(r[4] and all(x.endswith("g") for x in r[4]) for r in cl):
+            continue                       # food only: pack size in g/kg (drops beds, toys, aquarium liquids)
         price = {cc: st.median(v.values()) for cc, v in best.items()}
         if max(price.values()) / min(price.values()) >= 3:     # almost surely a size mismatch
             continue
-        title = min((r[9] for r in cl), key=len)
+        names = [r[9] for r in cl if r[9]]
+        if not names:
+            continue
+        title = Counter(names).most_common(1)[0][0]
         a, k = segment(" ".join(r[9] for r in cl))
-        products.append((cl[0][0], a, k, price, {cc: set(v) for cc, v in best.items()}, title))
+        sz = Counter(r[4] for r in cl if r[4]).most_common(1)
+        products.append((cl[0][0], a, k, price, {cc: set(v) for cc, v in best.items()}, title,
+                         human_size(sz[0][0]) if sz else ""))
 
     def index(prods):
         rel = defaultdict(list)
@@ -115,16 +204,16 @@ def build(pairs):
     for p in products:
         pr = {cc: v for cc, v in p[3].items() if cc in publish}
         if len(pr) >= 2:
-            kept.append((p[0], p[1], p[2], pr, {cc: p[4][cc] for cc in pr}, p[5]))
+            kept.append((p[0], p[1], p[2], pr, {cc: p[4][cc] for cc in pr}, p[5], p[6]))
     collected = index(products)
     products = kept
     overall = index(products)
     publish = {cc for cc in publish if overall.get(cc, {}).get("shops", 0) >= MIN_SHOPS}
 
-    def cells(prods):
+    def cells(prods, min_shops=1):
         out = {}
         for cc, v in index(prods).items():
-            if cc in publish and v["products"] >= MIN_PRODUCTS:
+            if cc in publish and v["products"] >= MIN_PRODUCTS and v["shops"] >= min_shops:
                 out[cc] = {"index_pct": v["index_pct"], "products": v["products"]}
         return out
 
@@ -139,18 +228,23 @@ def build(pairs):
         by_brand[p[0]].append(p)
     brands = []
     for b, ps in by_brand.items():
-        c = cells(ps)
+        c = cells(ps, min_shops=2)        # 2+ shops per country: not one retailer's own label
         if len(c) >= 2:
-            brands.append({"brand": b.title(), "products": len(ps), "countries": c})
+            brands.append({"brand": NAMES.get(b, b.title()), "products": len(ps), "countries": c})
     brands.sort(key=lambda x: -x["products"])
 
     # example: one well-known product in all published countries (helps the reader; brand + size only)
     examples = []
-    for p in sorted(products, key=lambda p: (-len(set(p[3]) & publish), -sum(len(s) for s in p[4].values()))):
-        if set(p[3]) >= publish and len(publish) >= 2 and all(len(p[4][cc]) >= 2 for cc in publish):
-            examples.append({"product": p[5][:70], "brand": p[0].title(),
-                             "price_eur": {cc: round(p[3][cc], 2) for cc in sorted(publish)}})
-        if len(examples) >= 5:
+    pool = [p for p in products if sum(1 for cc in p[3] if cc in publish and len(p[4][cc]) >= 2) >= 2]
+    pool.sort(key=lambda p: (-len(set(p[3]) & publish), -sum(len(s) for s in p[4].values())))
+    seen = set()
+    for p in pool:
+        if p[0] in seen and len(examples) < 4:
+            continue                      # one example per brand first
+        seen.add(p[0])
+        examples.append({"product": label(p[5], p[6]), "brand": NAMES.get(p[0], p[0].title()),
+                         "price_eur": {cc: round(p[3][cc], 2) for cc in sorted(publish) if cc in p[3]}})
+        if len(examples) >= 6:
             break
 
     countries = []

@@ -60,5 +60,5 @@ const SEG={dog:"Dog",cat:"Cat",dry:"dry food",wet:"wet food"};
 $("segs").innerHTML=table("By type of food","Same method, only products of that type (at least 10 products per cell).",D.segments.map(s=>({label:`${SEG[s.animal]} — ${SEG[s.kind]}`,countries:s.countries})),"Food");
 $("brands").innerHTML=table("By brand","Brands with at least 10 matched products in two or more countries.",D.brands.map(b=>({label:b.brand,countries:b.countries})),"Brand");
 if(D.examples.length&&pub.length>1)$("ex").innerHTML=`<h2>Examples: the same bag, different country</h2><p class="mut">Typical price across shops in each country, today.</p><div class="wrap"><table><tr><th>Product</th>${pub.map(c=>`<th class="n">${NAME[c]}</th>`).join("")}</tr>`+
- D.examples.map(x=>`<tr><td>${e(x.product)}</td>${pub.map(c=>`<td class="n">€${x.price_eur[c]!=null?x.price_eur[c].toFixed(2):"—"}</td>`).join("")}</tr>`).join("")+`</table></div>`;
+ D.examples.map(x=>`<tr><td>${e(x.product)}</td>${pub.map(c=>`<td class="n">${x.price_eur[c]!=null?"€"+x.price_eur[c].toFixed(2):"—"}</td>`).join("")}</tr>`).join("")+`</table></div>`;
 </script></body></html>
