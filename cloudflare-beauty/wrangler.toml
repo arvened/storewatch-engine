@@ -1,0 +1,12 @@
+# Deployed by .github/workflows/beauty-page.yml (no secrets here).
+# Public beauty & perfume price page (decision 05.12.2026: public pages for all niches; 10.12: cosmetics PL, DE, FR, IT, ES).
+# Same worker code as the 18+ page; this one is indexable (NOINDEX = "0").
+name = "eupriceindex-beauty"
+main = "../cloudflare-wellness/page-worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+routes = [{ pattern = "beauty.eupriceindex.com", custom_domain = true }]
+
+[vars]
+PAGE_DIR = "pages/beauty"
+NOINDEX = "0"
