@@ -302,7 +302,7 @@ def build(pairs):
     segs = []
     for key, lab in SEGMENTS:
         c = cells([p for p in products if p[1] == key])
-        if c:
+        if len(c) >= 2:                   # a row needs at least two countries to compare
             segs.append({"key": key, "label": lab, "countries": c})
     by_brand = defaultdict(list)
     for p in products:
