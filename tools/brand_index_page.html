@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Check your brand: how is it priced across Europe? — EU Price Index</title>
+<meta name="description" content="Type your brand and see, free, how many online shops in Europe sell it and how far the price of the same product spreads between shops and countries.">
+<link rel="canonical" href="https://check.eupriceindex.com/">
+<style>:root{--fg:#1d1d1f;--mut:#6b6b70;--bg:#fff;--card:#f6f4f1;--line:#e3dfd9;--acc:#5a3a22;--up:#a33a2a;--dn:#2f6b3a}
+@media(prefers-color-scheme:dark){:root{--fg:#eee;--mut:#a3a3a8;--bg:#161514;--card:#211f1d;--line:#34312e;--acc:#d9a77a;--up:#e48a7a;--dn:#8cc796}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--fg);background:var(--bg)}
+main{max-width:720px;margin:0 auto;padding:24px 16px 48px}h1{font-size:1.6rem;line-height:1.25;margin:.2em 0 .4em}
+h2{font-size:1.15rem;margin:1.6em 0 .5em}.mut{color:var(--mut);font-size:.9rem}a{color:var(--acc)}
+nav{font-size:.9rem;margin-bottom:1.2em}nav a{margin-right:14px;text-decoration:none}nav b a{color:var(--fg)}
+input{width:100%;font-size:1.1rem;padding:12px 14px;border:2px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+input:focus{outline:none;border-color:var(--acc)}
+#sug{list-style:none;margin:6px 0 0;padding:0;border:1px solid var(--line);border-radius:8px;display:none}
+#sug li{padding:10px 14px;border-bottom:1px solid var(--line);cursor:pointer}#sug li:last-child{border-bottom:0}
+#sug li span{color:var(--mut);font-size:.85rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;margin-top:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:12px 0}
+.k{font-size:1.6rem;font-weight:700}.up{color:var(--up)}
+.cta{display:inline-block;background:var(--acc);color:var(--bg);padding:12px 18px;border-radius:8px;text-decoration:none;font-weight:600;margin-top:8px}
+footer{margin-top:3em;font-size:.85rem;color:var(--mut);border-top:1px solid var(--line);padding-top:1em}</style></head><body><main>
+<nav><b><a href="https://eupriceindex.com/">EU Price Index</a></b><a href="https://eupriceindex.com/brands/">For brands</a><b><a href="/">Check your brand</a></b><a href="https://petfood.eupriceindex.com/">Pet food</a><a href="https://beauty.eupriceindex.com/">Beauty</a><a href="https://coffee.eupriceindex.com/">Coffee</a><a href="https://eupriceindex.com/chocolate/">Chocolate</a></nav>
+<h1>How is your brand priced across Europe?</h1>
+<p>Type your brand. You see, free and right away, how many online shops sell it and how far the price of the <b>same product</b> spreads between shops and countries.</p>
+<input id="q" type="search" placeholder="Brand name, e.g. Royal Canin" autocomplete="off" aria-label="Brand">
+<ul id="sug"></ul>
+<div id="res"></div>
+<p class="mut" id="cnt">__COUNT__ brands tracked · public online prices, updated daily · last update __UPDATED__</p>
+<h2>What is in the full report</h2>
+<ul class="mut">
+<li>Every matched product: lowest and highest price, by shop and by country.</li>
+<li>Which shops sell below the others, and since when; discounts and their depth.</li>
+<li>Country price levels for your range; weekly change once history builds up.</li>
+<li>A table you can open in Excel. The first report is free. <a href="https://eupriceindex.com/brands/">Plans for brands</a>.</li>
+</ul>
+<p class="mut">Public prices only, read with respect for robots.txt. Visibility, not price control: in the EU a brand may not dictate resale prices; the report shows where your products stand.</p>
+<footer>EU Price Index · <a href="https://eupriceindex.com/editorial-policy/">Method</a> · <a href="https://eupriceindex.com/privacy/">Privacy</a> · <a href="mailto:partners@eupriceindex.com">partners@eupriceindex.com</a></footer>
+</main>
+<script>
+const NAME={PL:"Poland",DE:"Germany",FR:"France",IT:"Italy",ES:"Spain",NL:"Netherlands",BE:"Belgium",AT:"Austria",PT:"Portugal",IE:"Ireland",FI:"Finland",GR:"Greece",SK:"Slovakia",SI:"Slovenia",LT:"Lithuania",LV:"Latvia",EE:"Estonia",LU:"Luxembourg",HR:"Croatia",CZ:"Czechia",SE:"Sweden",DK:"Denmark",HU:"Hungary",RO:"Romania",EU:"an EU-wide shop"};
+const e=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const norm=s=>s.normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+let B=[];const q=document.getElementById("q"),sug=document.getElementById("sug"),res=document.getElementById("res");
+fetch("/index.json").then(r=>r.json()).then(d=>{B=d.brands.map(b=>({...b,k:norm(b.brand)}));const p=new URLSearchParams(location.search).get("b");if(p){q.value=p;show(p)}});
+function mail(brand,found){const s=encodeURIComponent(`Full EU price report: ${brand}`);
+ const body=encodeURIComponent(found?`Hello,\n\nPlease send me the free full EU price report for ${brand}.\n\nCompany:\nRole:\n\nThank you`:`Hello,\n\nPlease start tracking ${brand} and send me a free report.\n\nCompany:\nWebsite:\n\nThank you`);
+ return `mailto:partners@eupriceindex.com?subject=${s}&body=${body}`}
+function list(){const t=norm(q.value);if(t.length<2){sug.style.display="none";return}
+ const m=B.filter(b=>b.k.startsWith(t)).concat(B.filter(b=>!b.k.startsWith(t)&&b.k.includes(t))).slice(0,8);
+ sug.innerHTML=m.map(b=>`<li data-b="${e(b.brand)}">${e(b.brand)} <span>· ${e(b.niche)} · ${b.shops} shops</span></li>`).join("");sug.style.display=m.length?"block":"none"}
+function show(name){sug.style.display="none";const t=norm(name);const b=B.find(x=>x.k===t)||B.find(x=>x.k.startsWith(t));
+ history.replaceState(null,"","?b="+encodeURIComponent(name));
+ if(!b){res.innerHTML=`<div class="card"><b>${e(name)}</b> is not in our data yet (we list brands sold by ${3}+ shops).<br><a class="cta" href="${mail(name,false)}">Ask us to track it — free</a></div>`;return}
+ const c=b.countries.map(x=>NAME[x]||x).join(", ");
+ let gap="";if(b.typical_gap_pct!=null)gap=`<div><div class="k up">${b.typical_gap_pct}%</div><div class="mut">typical gap between the cheapest and the dearest shop for the same product</div></div><div><div class="k">${b.share_gap_over_20_pct}%</div><div class="mut">of compared products differ by more than 20%</div></div>`;
+ let ex="";if(b.example)ex=`<p><b>Example today:</b> ${e(b.example.product)} — <b>€${b.example.low_eur.toFixed(2)}</b> in ${NAME[b.example.low_country]||b.example.low_country} and <b>€${b.example.high_eur.toFixed(2)}</b> in ${NAME[b.example.high_country]||b.example.high_country} (${b.example.shops} shops).</p>`;
+ res.innerHTML=`<div class="card"><h2 style="margin-top:0">${e(b.brand)} <span class="mut">· ${e(b.niche)}</span></h2>
+ <div class="grid"><div><div class="k">${b.shops}</div><div class="mut">online shops selling it</div></div><div><div class="k">${b.countries.length}</div><div class="mut">countries: ${e(c)}</div></div>${gap}<div><div class="k">${b.on_sale_pct}%</div><div class="mut">of offers shown with a crossed-out price</div></div></div>
+ ${ex}<p class="mut">Which shops? Where exactly? That is in the full report — the first one is free.</p>
+ <a class="cta" href="${mail(b.brand,true)}">Get the full report for ${e(b.brand)} — free</a></div>`}
+q.addEventListener("input",list);q.addEventListener("keydown",ev=>{if(ev.key==="Enter")show(q.value)});
+sug.addEventListener("click",ev=>{const li=ev.target.closest("li");if(li){q.value=li.dataset.b;show(li.dataset.b)}});
+</script></body></html>

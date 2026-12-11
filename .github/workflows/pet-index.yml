@@ -1,6 +1,7 @@
 name: Public niche pages (pet food, beauty)
 # Builds the public pages petfood.eupriceindex.com and beauty.eupriceindex.com from the private databases
-# db-pet-<cc>, db-cosmetics-<cc>, db-kbeauty, db-perfume (every country that has a database).
+# db-pet-<cc>, db-cosmetics-<cc>, db-kbeauty, db-perfume (every country that has a database),
+# and the brand lookup check.eupriceindex.com from every non-adult niche database.
 # Output: pages/petfood/index.json + index.html in the private data repo; the Worker eupriceindex-petfood serves it.
 # Aggregates only (country index, segments, brands); no shop names, no single-shop prices in the page or the log.
 
@@ -23,7 +24,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,7 +39,7 @@ jobs:
         run: |
           set -e
           mkdir -p /tmp/db
-          for n in $(git ls-remote --heads origin | sed 's#.*refs/heads/db-##' | grep -E '^(pet-[a-z]{2}|cosmetics-[a-z]{2}|kbeauty|perfume)$'); do
+          for n in $(git ls-remote --heads origin | sed 's#.*refs/heads/db-##' | grep -vE '^(eu-adult|clients|green|pl-toys|coffee)'); do
             git fetch -q --depth 1 origin "db-$n:refs/remotes/origin/db-$n"
             files=$(git ls-tree --name-only "origin/db-$n" | grep '^storewatch.db.gz' | sort)
             [ -n "$files" ] || continue
@@ -62,12 +63,28 @@ jobs:
         run: |
           NICHE=cosmetics python3 engine/tools/pet_index.py data/pages/beauty \
             $(for f in /tmp/db/cosmetics-??.db /tmp/db/kbeauty.db /tmp/db/perfume.db; do [ -f "$f" ] && echo "$f:$(basename "$f" .db)"; done)
+      - name: Build brand lookup (check.eupriceindex.com)
+        run: |
+          args=$(python3 - <<'PY'
+          import json, os
+          reg = json.load(open("data/niches.json"))["niches"]
+          out = []
+          for n in reg:
+              if n.get("adult") or not n.get("on") or n["id"].startswith(("eu-adult", "clients", "green", "pl-toys")):
+                  continue
+              f = f"/tmp/db/{n['id']}.db"
+              if os.path.exists(f):
+                  out.append(f"{n['niche']}={f}:{n['id']}")
+          print(" ".join(out))
+          PY
+          )
+          python3 engine/tools/brand_index.py data/pages/brands $args
       - name: Save
         working-directory: data
         run: |
           git config user.name "eupriceindex-bot"
           git config user.email "eupriceindex-bot@users.noreply.github.com"
-          git add pages/petfood pages/beauty
+          git add pages/petfood pages/beauty pages/brands
           git diff --cached --quiet && exit 0
           git commit -q -m "niche pages $(date -u +%F)"
           for i in 1 2 3; do git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0; sleep 10; done
