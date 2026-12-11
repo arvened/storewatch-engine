@@ -12,7 +12,7 @@ Method (published on the page):
   * a country row is published only with >= MIN_SHOPS shops that have matched products (rule: 5);
   * no shop names, no single-shop prices, no product prices.
 """
-import json, os, statistics as st, sys
+import json, math, os, statistics as st, sys
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
@@ -260,13 +260,16 @@ def build(pairs):
     def index(prods):
         rel = defaultdict(list)
         shops = defaultdict(set)
+        # each country against the average (geometric mean) of the countries selling that product.
+        # (the median of the country prices gave an exact 0 whenever the country was the middle one)
         for p in prods:
-            m = st.median(p[3].values())
-            for cc, v in p[3].items():
-                rel[cc].append(v / m - 1)
+            logs = {cc: math.log(v) for cc, v in p[3].items()}
+            avg = sum(logs.values()) / len(logs)
+            for cc, lv in logs.items():
+                rel[cc].append(lv - avg)
                 shops[cc] |= p[4][cc]
-        return {cc: {"index_pct": round(st.median(v) * 100, 1), "products": len(v), "shops": len(shops[cc])}
-                for cc, v in rel.items()}
+        return {cc: {"index_pct": round((math.exp(st.median(v)) - 1) * 100, 1), "products": len(v),
+                     "shops": len(shops[cc])} for cc, v in rel.items()}
 
     publish = {cc for cc, v in index(products).items() if v["shops"] >= MIN_SHOPS}
     # the level of a country is measured only against the countries actually shown
