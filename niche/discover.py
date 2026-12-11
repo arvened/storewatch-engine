@@ -174,6 +174,32 @@ def classify(stats: str, out: Path, limit: int) -> None:
     print("not sorted:", stats_n)
 
 
+EU_CC = {"at", "be", "bg", "hr", "cy", "cz", "dk", "ee", "fi", "fr", "de", "gr", "hu", "ie", "it", "lv", "lt",
+         "lu", "mt", "nl", "pl", "pt", "ro", "sk", "si", "es", "se"}
+NEW_CC = {"cheese": {"pages": 300, "minutes": 40}, "cosmetics": {"pages": 200, "minutes": 40},
+          "petfood": {"pages": 1500, "minutes": 110, "gtin": True}, "sports-nutrition": {"pages": 200, "minutes": 40},
+          "printer-ink": {"pages": 300, "minutes": 120}, "olive-oil": {"pages": 200, "minutes": 40},
+          "balcony-solar": {"pages": 300, "minutes": 60}}
+
+
+def new_country(data: Path, tgt: str, niche: str, day: str) -> dict:
+    """Add a country line to niches.json (keeps its 2-space format) and an empty store list."""
+    cc = tgt.rsplit("-", 1)[-1]
+    path = f"stores/{tgt}.txt"
+    sf = data / path
+    if not sf.exists():
+        sf.write_text(f"# {tgt}: страна открыта автопоиском {day} (решение 11.12.2026: новые страны по всем нишам)\n",
+                      encoding="utf-8")
+    regf = data / "niches.json"
+    d = json.loads(regf.read_text())
+    entry = {"id": tgt, "niche": niche, "cc": cc, "stores": path, **NEW_CC[niche], "on": True}
+    if not any(n["id"] == tgt for n in d["niches"]):
+        d["niches"].append(entry)
+        regf.write_text(json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+        print(f"new country niche: {tgt}")
+    return entry
+
+
 def registry(data: Path) -> dict:
     return {n["id"]: n for n in json.loads((data / "niches.json").read_text())["niches"]}
 
@@ -221,6 +247,9 @@ def check(out: Path, only: str, per_niche: int = 80) -> None:
     with cf.ThreadPoolExecutor(8) as ex:
         for url, line, niche, tgt, ok in ex.map(run, jobs):
             results.append(f"{url}\t{niche}\t{'ok' if ok else 'fail'}\t{day}")
+            if ok and tgt and tgt not in reg and NEW_CC.get(niche) and tgt.rsplit("-", 1)[-1] in EU_CC:
+                # a readable shop in a country this niche does not have yet: open the country (decision 11.12.2026)
+                reg[tgt] = new_country(data, tgt, niche, day)
             if ok and tgt and tgt in reg and reg[tgt].get("stores"):
                 sf = data / reg[tgt]["stores"]
                 name = line.split("|", 1)[1].split("#")[0].strip() or url

@@ -20,10 +20,17 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import brandmatch as B
 
 NICHE = os.environ.get("NICHE", "petfood")
-ALL = {"PL": "Poland", "DE": "Germany", "FR": "France", "IT": "Italy", "ES": "Spain"}
-COUNTRIES = {k: ALL[k] for k in ({"petfood": ["DE", "FR", "IT", "ES"],
-                                    "cosmetics": ["PL", "DE", "FR", "IT", "ES"]}[NICHE])}
-PLN_EUR = float(os.environ.get("PLN_EUR", "0") or 0)    # euros per złoty (ECB); 0 = Polish shops left out
+ALL = {"PL": "Poland", "DE": "Germany", "FR": "France", "IT": "Italy", "ES": "Spain", "NL": "Netherlands",
+       "BE": "Belgium", "AT": "Austria", "PT": "Portugal", "IE": "Ireland", "FI": "Finland", "GR": "Greece",
+       "SK": "Slovakia", "SI": "Slovenia", "LT": "Lithuania", "LV": "Latvia", "EE": "Estonia", "LU": "Luxembourg",
+       "HR": "Croatia", "CZ": "Czechia", "SE": "Sweden", "DK": "Denmark", "HU": "Hungary", "RO": "Romania"}
+COUNTRIES = ALL          # a country appears on the page once it has 5+ shops with matched products
+CURRENCY = {"PL": "PLN", "CZ": "CZK", "SE": "SEK", "DK": "DKK", "HU": "HUF", "RO": "RON"}
+# ECB rates: units of currency per 1 EUR, e.g. RATES='{"PLN": 4.45, "CZK": 25.1}'
+RATES = json.loads(os.environ.get("RATES", "{}") or "{}")
+if os.environ.get("PLN_EUR") and "PLN" not in RATES:          # older way to pass the złoty rate
+    RATES["PLN"] = 1 / float(os.environ["PLN_EUR"])
+PLN_EUR = 1 / RATES["PLN"] if RATES.get("PLN") else 0
 MIN_SHOPS = int(os.environ.get("MIN_SHOPS", "5"))
 MIN_PRODUCTS = 10
 NAMES = {"hill s": "Hill's", "hills": "Hill's", "royal canin": "Royal Canin", "purina pro plan": "Purina Pro Plan"}          # brand/segment cell needs this many products in the country
@@ -105,10 +112,11 @@ def load(pairs):
         for url, sid in latest.items():
             cc = B.country(url, market)
             rate = 1.0
-            if cc == "PL":
-                if not PLN_EUR:
-                    continue
-                rate = PLN_EUR
+            if cc in CURRENCY:
+                r = RATES.get(CURRENCY[cc])
+                if not r:
+                    continue                      # no ECB rate: this country is left out, not counted as euros
+                rate = 1 / r
             for title, vt, vendor, price, comp, avail, gtin in c.execute(
                     "select product_title, variant_title, vendor, price, compare_at_price, available, gtin "
                     "from variants where snapshot_id=?", (sid,)):
@@ -208,20 +216,21 @@ def load_rows(pairs):
 def build(pairs):
     rows = load_rows(pairs)
     clusters = [p for cl in B.cluster(rows) for p in refine(cl)]
-    if PLN_EUR:
-        # a .pl shop may show euros: its converted prices then sit at ~1/4 of the same products elsewhere
+    if RATES:
+        # a shop in a non-euro country may show euros: converted, its prices sit far below the same products elsewhere
         ratio = defaultdict(list)
         for cl in clusters:
-            other = [r[7] for r in cl if r[2] != "PL"]
+            other = [r[7] for r in cl if r[2] not in CURRENCY]
             if not other:
                 continue
             m = st.median(other)
             for r in cl:
-                if r[2] == "PL":
-                    ratio[r[1]].append(r[7] / m)
-        euro = {u for u, v in ratio.items() if len(v) >= 5 and st.median(v) < 0.45}
+                if r[2] in CURRENCY:
+                    ratio[(r[1], r[2])].append(r[7] / m)
+        euro = {u: RATES[CURRENCY[cc]] for (u, cc), v in ratio.items()
+                if len(v) >= 5 and RATES.get(CURRENCY[cc], 1) > 2 and st.median(v) < 1.8 / RATES[CURRENCY[cc]]}
         if euro:
-            fix = lambda r: (*r[:7], r[7] / PLN_EUR, r[8] / PLN_EUR, r[9]) if r[1] in euro else r
+            fix = lambda r: (*r[:7], r[7] * euro[r[1]], r[8] * euro[r[1]], r[9]) if r[1] in euro else r
             rows = [fix(r) for r in rows]
             clusters = [[fix(r) for r in cl] for cl in clusters]
     shops_total = defaultdict(set)
@@ -324,7 +333,10 @@ def build(pairs):
             break
 
     countries = []
-    for cc in COUNTRIES:
+    order = sorted(COUNTRIES, key=lambda c: (c not in publish, -len(shops_total.get(c, ()))))
+    for cc in order:
+        if not shops_total.get(cc):
+            continue                      # no shop collected in this country yet
         v = overall.get(cc)
         countries.append({
             "code": cc, "name": COUNTRIES[cc],
@@ -337,7 +349,7 @@ def build(pairs):
         })
     return {
         "niche": NICHE,
-        "pln_eur": PLN_EUR or None,
+        "ecb_rates": {CURRENCY[c]: RATES[CURRENCY[c]] for c in CURRENCY if RATES.get(CURRENCY[c])} or None,
         "updated": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
         "min_shops": MIN_SHOPS,
         "matched_products": len(products),

@@ -1,5 +1,6 @@
 name: Public niche pages (pet food, beauty)
-# Builds the public pet-food page (petfood.eupriceindex.com) from the private databases db-pet-<cc>.
+# Builds the public pages petfood.eupriceindex.com and beauty.eupriceindex.com from the private databases
+# db-pet-<cc>, db-cosmetics-<cc>, db-kbeauty, db-perfume (every country that has a database).
 # Output: pages/petfood/index.json + index.html in the private data repo; the Worker eupriceindex-petfood serves it.
 # Aggregates only (country index, segments, brands); no shop names, no single-shop prices in the page or the log.
 
@@ -37,26 +38,30 @@ jobs:
         run: |
           set -e
           mkdir -p /tmp/db
-          for n in pet-de pet-fr pet-it pet-es cosmetics-pl cosmetics-de cosmetics-fr cosmetics-it cosmetics-es kbeauty perfume; do
+          for n in $(git ls-remote --heads origin | sed 's#.*refs/heads/db-##' | grep -E '^(pet-[a-z]{2}|cosmetics-[a-z]{2}|kbeauty|perfume)$'); do
             git fetch -q --depth 1 origin "db-$n:refs/remotes/origin/db-$n"
             files=$(git ls-tree --name-only "origin/db-$n" | grep '^storewatch.db.gz' | sort)
+            [ -n "$files" ] || continue
             for f in $files; do git show "origin/db-$n:$f"; done | gunzip > "/tmp/db/$n.db"
           done
           ls -la /tmp/db
-      - name: ECB rate for złoty
+      - name: ECB rates
         run: |
-          r=$(curl -fsS https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml | grep -o "currency='PLN' rate='[0-9.]*'" | grep -o "[0-9.]*'$" | tr -d "'")
-          echo "PLN per EUR: $r"
-          [ -n "$r" ] && echo "PLN_EUR=$(python3 -c "print(1/$r)")" >> "$GITHUB_ENV" || echo "::warning::no ECB rate, Polish shops left out"
+          python3 - <<'PY' >> "$GITHUB_ENV" || echo "::warning::no ECB rates, non-euro countries left out"
+          import json, re, urllib.request
+          x = urllib.request.urlopen("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml", timeout=30).read().decode()
+          r = {c: float(v) for c, v in re.findall(r"currency='(\w+)' rate='([\d.]+)'", x)}
+          print("RATES=" + json.dumps({k: r[k] for k in ("PLN", "CZK", "SEK", "DKK", "HUF", "RON") if k in r}))
+          PY
+          grep RATES "$GITHUB_ENV" || true
       - name: Build pet food page
         run: |
           NICHE=petfood python3 engine/tools/pet_index.py data/pages/petfood \
-            /tmp/db/pet-de.db:pet-de /tmp/db/pet-fr.db:pet-fr /tmp/db/pet-it.db:pet-it /tmp/db/pet-es.db:pet-es
+            $(for f in /tmp/db/pet-??.db; do n=$(basename "$f" .db); echo "$f:$n"; done)
       - name: Build beauty page
         run: |
           NICHE=cosmetics python3 engine/tools/pet_index.py data/pages/beauty \
-            /tmp/db/cosmetics-pl.db:cosmetics-pl /tmp/db/cosmetics-de.db:cosmetics-de /tmp/db/cosmetics-fr.db:cosmetics-fr \
-            /tmp/db/cosmetics-it.db:cosmetics-it /tmp/db/cosmetics-es.db:cosmetics-es /tmp/db/kbeauty.db:kbeauty /tmp/db/perfume.db:perfume
+            $(for f in /tmp/db/cosmetics-??.db /tmp/db/kbeauty.db /tmp/db/perfume.db; do [ -f "$f" ] && echo "$f:$(basename "$f" .db)"; done)
       - name: Save
         working-directory: data
         run: |

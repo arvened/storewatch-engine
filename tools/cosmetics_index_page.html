@@ -32,7 +32,7 @@ footer{margin-top:3em;font-size:.85rem;color:var(--mut);border-top:1px solid var
 <p><a class="cta" href="https://eupriceindex.com/brands/">Get a free report for your brand</a></p>
 <h2>How we calculate</h2>
 <ul class="mut">
-<li>Every day we read the public prices of online beauty and perfume shops in Poland, Germany, France, Italy and Spain. In-stock offers only, prices including VAT, delivery not included; Polish prices converted from złoty at the European Central Bank rate.</li>
+<li>Every day we read the public prices of online beauty and perfume shops across the EU (countries appear once they have enough shops). In-stock offers only, prices including VAT, delivery not included; Prices in złoty, koruna, krona and other currencies are converted at the daily European Central Bank rate.</li>
 <li>The same product is matched across shops by barcode, or by brand, size (ml/g) and product words in several languages. Sets, minis and products without a stated size are left out.</li>
 <li>A product counts when it is sold in at least two of the countries shown. Its price in a country is the median of the shops' prices there; the product's average is the geometric mean of its country prices. Retailers with shops in three or more of these countries are left out of the country level, because they often copy one price list everywhere.</li>
 <li>Country level = the typical (median) difference between the country's price and the average across countries, over all its products.</li>
@@ -45,7 +45,7 @@ footer{margin-top:3em;font-size:.85rem;color:var(--mut);border-top:1px solid var
 const D=/*DATA*/null;
 const $=id=>document.getElementById(id), e=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const pct=v=>v==null?"—":(v>0?"+":"")+v.toFixed(1)+"%", cls=v=>v==null?"":v>0?"up":v<0?"dn":"";
-const NAME={PL:"Poland",DE:"Germany",FR:"France",IT:"Italy",ES:"Spain"};
+const NAME=Object.fromEntries(D.countries.map(c=>[c.code,c.name]));
 const pub=D.countries.filter(c=>c.published).map(c=>c.code);
 $("upd").textContent=D.updated; $("minshops").textContent=D.min_shops;
 $("lead").textContent=`${D.matched_products} products matched across countries. Updated daily; last update ${D.updated}.`;
