@@ -39,7 +39,7 @@ jobs:
         run: |
           set -e
           mkdir -p /tmp/db
-          for n in $(git ls-remote --heads origin | sed 's#.*refs/heads/db-##' | grep -vE '^(eu-adult|clients|green|pl-toys|coffee)'); do
+          for n in $(git ls-remote --heads origin | grep 'refs/heads/db-' | sed 's#.*refs/heads/db-##' | grep -vE '^(eu-adult|clients|green|pl-toys|coffee)'); do
             git fetch -q --depth 1 origin "db-$n:refs/remotes/origin/db-$n"
             files=$(git ls-tree --name-only "origin/db-$n" | grep '^storewatch.db.gz' | sort)
             [ -n "$files" ] || continue
