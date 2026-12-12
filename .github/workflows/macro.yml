@@ -1,0 +1,38 @@
+name: External factors (Eurostat HICP, commodity prices)
+# For the monthly EU price review (decision 12.12.2026, 10:09). Free official sources; writes macro/ in the data repo.
+
+on:
+  schedule:
+    - cron: "23 9 18 * *"     # after Eurostat's mid-month HICP release
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: engine
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+      - run: python3 engine/tools/macro_fetch.py data/macro
+      - name: Save
+        working-directory: data
+        run: |
+          git config user.name "eupriceindex-bot"
+          git config user.email "eupriceindex-bot@users.noreply.github.com"
+          git add macro
+          git diff --cached --quiet && exit 0
+          git commit -q -m "macro $(date -u +%F)"
+          for i in 1 2 3; do git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0; sleep 10; done
+          exit 1
