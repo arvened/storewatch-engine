@@ -252,8 +252,16 @@ def build(pairs):
         unit = ("g",) if NICHE == "petfood" else ("ml", "g")
         if not any(r[4] and all(x.endswith(unit) for x in r[4]) for r in cl):
             continue   # food only (g/kg) / cosmetics with a stated size (ml/g): drops beds, toys, sets, accessories
-        if len({stem(u) for v in best.values() for u in v}) < 2:
-            continue   # one chain's .de/.fr/.it shops only: that is one retailer's policy, not a market level
+        # a retailer selling this product in 2+ countries usually copies one price: comparing its own
+        # shops with each other gives exact 0, so for this product such shops are left out
+        cc_of_stem = defaultdict(set)
+        for cc, v in best.items():
+            for u in v:
+                cc_of_stem[stem(u)].add(cc)
+        best = {cc: {u: p for u, p in v.items() if len(cc_of_stem[stem(u)]) == 1} for cc, v in best.items()}
+        best = {cc: v for cc, v in best.items() if v}
+        if len(best) < 2:
+            continue
         price = {cc: st.median(v.values()) for cc, v in best.items()}
         if max(price.values()) / min(price.values()) >= 3:     # almost surely a size mismatch
             continue
