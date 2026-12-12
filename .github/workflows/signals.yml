@@ -1,0 +1,63 @@
+name: Signals beyond price (closed)
+# Decision 13.12.2026 (00:40, 00:50): accumulate four signals - Omnibus discounts, availability,
+# shrinkflation, assortment - in a closed daily summary. Nothing is published. A failure here never
+# touches collection or the public pages: separate workflow, runs after collection.
+
+on:
+  workflow_run:
+    workflows: ["Collect all niches"]
+    types: [completed]
+  schedule:
+    - cron: "53 10 * * *"     # fallback if the run trigger is skipped
+  workflow_dispatch:
+    inputs:
+      day: {description: "Date YYYY-MM-DD (default today UTC)", required: false}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: signals
+  cancel-in-progress: false
+
+env:
+  DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+
+jobs:
+  signals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: engine
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+      - name: Build summary
+        run: |
+          DAY="${{ inputs.day }}"; [ -n "$DAY" ] || DAY=$(date -u +%F)
+          echo "DAY=$DAY" >> "$GITHUB_ENV"
+          python3 engine/tools/signals.py data "$DAY"
+      - name: Add one line to status/latest.md
+        working-directory: data
+        run: |
+          LINE=$(cat status/signals/line.txt)
+          for f in status/latest.md "status/$DAY.md"; do
+            [ -f "$f" ] || continue
+            grep -v '^\*\*Сигналы «кроме цены»' "$f" > "$f.tmp" || true
+            printf '\n%s\n' "$LINE" >> "$f.tmp"
+            mv "$f.tmp" "$f"
+          done
+      - name: Save
+        working-directory: data
+        run: |
+          git config user.name "eupriceindex-bot"
+          git config user.email "eupriceindex-bot@users.noreply.github.com"
+          git add status
+          git diff --cached --quiet && exit 0
+          git commit -q -m "signals $DAY (closed)"
+          for i in 1 2 3 4 5; do git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0; sleep 15; done
+          exit 1
