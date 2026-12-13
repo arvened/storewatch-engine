@@ -4,7 +4,8 @@ of the SAME product spreads between shops. Aggregates only — no shop names, no
 Usage: RATES='{"PLN":4.45,...}' python3 brand_index.py OUT_DIR niche=db:market [niche=db:market ...]
 Writes OUT_DIR/index.json (brands) and OUT_DIR/index.html (the page, from brand_index_page.html).
 """
-import json, os, statistics as st, sys
+import hashlib, json, os, statistics as st, sys
+from urllib.parse import urlparse
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
@@ -21,9 +22,17 @@ NICHE_LABEL = {"petfood": "Pet food", "cosmetics": "Beauty", "kbeauty": "Beauty"
 MIN_SHOPS = 3
 
 
+def shop_key(url):
+    """Short hash of a shop's domain: the page can tell a shop "we track you" without listing shop names."""
+    h = (urlparse(url if "//" in url else "//" + url).hostname or "").lower()
+    h = h[4:] if h.startswith("www.") else h
+    return hashlib.sha256(h.encode()).hexdigest()[:16]
+
+
 def build(groups):
     """groups: {niche: [db:market, ...]}"""
     brands = {}
+    shops_out = {}                                # hash -> {niche, cc, competitors, comparable}
     for niche, pairs in groups.items():
         rows = P.load(pairs)                      # currency at ECB rate, brand from title when missing
         by_brand = defaultdict(list)
@@ -33,6 +42,24 @@ def build(groups):
         for cl in B.cluster(rows):
             for part in P.refine(cl):
                 clusters[part[0][0]].append(part)
+        # shops: competitors = other shops of the niche in the same country; comparable = products also sold elsewhere
+        cc_of_shop = {}
+        for r in rows:
+            cc_of_shop.setdefault(r[1], r[2])
+        comparable = Counter()
+        for parts in clusters.values():
+            for cl in parts:
+                us = {r[1] for r in cl}
+                if len(us) >= 2:
+                    for u in us:
+                        comparable[u] += 1
+        by_cc = Counter(cc_of_shop.values())
+        for u, cc in cc_of_shop.items():
+            k = shop_key(u)
+            e = {"niche": NICHE_LABEL.get(niche, niche.title()), "cc": cc,
+                 "competitors": by_cc[cc] - 1, "comparable": comparable[u]}
+            if k not in shops_out or shops_out[k]["comparable"] < e["comparable"]:
+                shops_out[k] = e
         for b, rs in by_brand.items():
             shops = {r[1] for r in rs}
             if len(shops) < MIN_SHOPS or len(b) < 2:
@@ -77,7 +104,8 @@ def build(groups):
                 brands[key] = entry
     out = sorted(brands.values(), key=lambda e: (-e["shops"], -e["offers"]))
     return {"updated": datetime.now(timezone.utc).strftime("%Y-%m-%d"), "brands": out,
-            "shops_total": None, "min_shops": MIN_SHOPS}
+            "shops_total": len(shops_out), "min_shops": MIN_SHOPS,
+            "shops": {k: [v["niche"], v["cc"], v["competitors"], v["comparable"]] for k, v in shops_out.items()}}
 
 
 def main():
@@ -93,7 +121,7 @@ def main():
     page = os.path.join(os.path.dirname(os.path.abspath(__file__)), "brand_index_page.html")
     if os.path.exists(page):
         with open(page, encoding="utf-8") as f:
-            html = f.read().replace("__UPDATED__", data["updated"]).replace("__COUNT__", str(len(data["brands"])))
+            html = f.read().replace("__UPDATED__", data["updated"]).replace("__COUNT__", str(len(data["brands"]))).replace("__SHOPS__", str(data["shops_total"]))
         with open(os.path.join(out, "index.html"), "w", encoding="utf-8") as f:
             f.write(html)
     print(json.dumps({"brands": len(data["brands"]), "with_gap": sum(1 for b in data["brands"] if b["typical_gap_pct"] is not None)}))

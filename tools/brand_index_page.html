@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Check your brand: how is it priced across Europe? — EU Price Index</title>
+<title>Check your brand or your shop: prices across Europe — EU Price Index</title>
 <meta name="description" content="Type your brand and see, free, how many online shops in Europe sell it and how far the price of the same product spreads between shops and countries.">
 <link rel="canonical" href="https://check.eupriceindex.com/">
 <style>:root{--fg:#1d1d1f;--mut:#6b6b70;--bg:#fff;--card:#f6f4f1;--line:#e3dfd9;--acc:#5a3a22;--up:#a33a2a;--dn:#2f6b3a}
@@ -20,14 +20,19 @@ input:focus{outline:none;border-color:var(--acc)}
 .k{font-size:1.6rem;font-weight:700}.up{color:var(--up)}
 .cta{display:inline-block;background:var(--acc);color:var(--bg);padding:12px 18px;border-radius:8px;text-decoration:none;font-weight:600;margin-top:8px}
 footer{margin-top:3em;font-size:.85rem;color:var(--mut);border-top:1px solid var(--line);padding-top:1em}</style></head><body><main>
-<nav><b><a href="https://eupriceindex.com/">EU Price Index</a></b><a href="https://eupriceindex.com/brands/">For brands</a><b><a href="/">Check your brand</a></b><a href="https://petfood.eupriceindex.com/">Pet food</a><a href="https://beauty.eupriceindex.com/">Beauty</a><a href="https://coffee.eupriceindex.com/">Coffee</a><a href="https://eupriceindex.com/chocolate/">Chocolate</a></nav>
+<nav><b><a href="https://eupriceindex.com/">EU Price Index</a></b><a href="https://eupriceindex.com/brands/">For brands</a><b><a href="/">Check your brand</a></b><a href="/#shops">For shops</a><a href="https://petfood.eupriceindex.com/">Pet food</a><a href="https://beauty.eupriceindex.com/">Beauty</a><a href="https://coffee.eupriceindex.com/">Coffee</a><a href="https://eupriceindex.com/chocolate/">Chocolate</a></nav>
 <h1>How is your brand priced across Europe?</h1>
 <p>Type your brand. You see, free and right away, how many online shops sell it and how far the price of the <b>same product</b> spreads between shops and countries.</p>
 <input id="q" type="search" placeholder="Brand name, e.g. Royal Canin" autocomplete="off" aria-label="Brand">
 <ul id="sug"></ul>
 <div id="res"></div>
 <p class="mut" id="cnt">__COUNT__ brands tracked · public online prices, updated daily · last update __UPDATED__</p>
-<h2>What is in the full report</h2>
+<h2 id="shops">Run an online shop? Check your competitors</h2>
+<p>Type your shop's website. You see right away whether we already track your shop, how many competitors in your niche and country we follow, and how many of your products we can compare.</p>
+<input id="s" type="search" placeholder="Your website, e.g. myshop.de" autocomplete="off" aria-label="Shop website" inputmode="url">
+<div id="sres"></div>
+<p class="mut">__SHOPS__ online shops tracked. Plans for shops from €49/month: your competitors' prices, discounts and stock, weekly or daily. The first report is free and goes only to an e-mail address at your shop's domain.</p>
+<h2>What is in the full brand report</h2>
 <ul class="mut">
 <li>Every matched product: lowest and highest price, by shop and by country.</li>
 <li>Which shops sell below the others, and since when; discounts and their depth.</li>
@@ -41,8 +46,8 @@ footer{margin-top:3em;font-size:.85rem;color:var(--mut);border-top:1px solid var
 const NAME={PL:"Poland",DE:"Germany",FR:"France",IT:"Italy",ES:"Spain",NL:"Netherlands",BE:"Belgium",AT:"Austria",PT:"Portugal",IE:"Ireland",FI:"Finland",GR:"Greece",SK:"Slovakia",SI:"Slovenia",LT:"Lithuania",LV:"Latvia",EE:"Estonia",LU:"Luxembourg",HR:"Croatia",CZ:"Czechia",SE:"Sweden",DK:"Denmark",HU:"Hungary",RO:"Romania",EU:"an EU-wide shop"};
 const e=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const norm=s=>s.normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
-let B=[];const q=document.getElementById("q"),sug=document.getElementById("sug"),res=document.getElementById("res");
-fetch("/index.json").then(r=>r.json()).then(d=>{B=d.brands.map(b=>({...b,k:norm(b.brand)}));const p=new URLSearchParams(location.search).get("b");if(p){q.value=p;show(p)}});
+let B=[],S={};const q=document.getElementById("q"),sug=document.getElementById("sug"),res=document.getElementById("res");
+fetch("/index.json").then(r=>r.json()).then(d=>{S=d.shops||{};B=d.brands.map(b=>({...b,k:norm(b.brand)}));const p=new URLSearchParams(location.search).get("b");if(p){q.value=p;show(p)}});
 function mail(brand,found){const s=encodeURIComponent(`Full EU price report: ${brand}`);
  const body=encodeURIComponent(found?`Hello,\n\nPlease send me the free full EU price report for ${brand}.\n\nCompany:\nRole:\n\nThank you`:`Hello,\n\nPlease start tracking ${brand} and send me a free report.\n\nCompany:\nWebsite:\n\nThank you`);
  return `mailto:partners@eupriceindex.com?subject=${s}&body=${body}`}
@@ -59,6 +64,20 @@ function show(name){sug.style.display="none";const t=norm(name);const b=B.find(x
  <div class="grid"><div><div class="k">${b.shops}</div><div class="mut">online shops selling it</div></div><div><div class="k">${b.countries.length}</div><div class="mut">countries: ${e(c)}</div></div>${gap}<div><div class="k">${b.on_sale_pct}%</div><div class="mut">of offers shown with a crossed-out price</div></div></div>
  ${ex}<p class="mut">Which shops? Where exactly? That is in the full report — the first one is free.</p>
  <a class="cta" href="${mail(b.brand,true)}">Get the full report for ${e(b.brand)} — free</a></div>`}
+const sin=document.getElementById("s"),sres=document.getElementById("sres");
+const dom=v=>{v=v.trim().toLowerCase();if(!v)return"";try{v=new URL(v.includes("//")?v:"https://"+v).hostname}catch(_){return""}return v.replace(/^www\./,"")};
+async function hkey(d){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(d));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("").slice(0,16)}
+function smail(d,found){const s=encodeURIComponent(`Free competitor report: ${d}`);
+ const body=encodeURIComponent(`Hello,\n\nPlease send me the free competitor price report for ${d}.\n${found?"":"(Not tracked yet - please add it.)\n"}\nMain competitors (optional):\n\nI am writing from an address at ${d}.\n\nThank you`);
+ return `mailto:partners@eupriceindex.com?subject=${s}&body=${body}`}
+async function sshow(){const d=dom(sin.value);if(!d||!d.includes(".")){sres.innerHTML="";return}
+ const v=S[await hkey(d)];
+ if(!v){sres.innerHTML=`<div class="card"><b>${e(d)}</b> is not in our daily data yet. We can add it if its catalogue is readable (we respect robots.txt).<br><a class="cta" href="${smail(d,false)}">Ask for a free competitor report</a></div>`;return}
+ sres.innerHTML=`<div class="card"><h2 style="margin-top:0">${e(d)} <span class="mut">· ${e(v[0])} · ${e(NAME[v[1]]||v[1])}</span></h2>
+ <div class="grid"><div><div class="k">✓</div><div class="mut">we already read your public prices every day</div></div><div><div class="k">${v[2]}</div><div class="mut">competitors in your niche and country we track</div></div><div><div class="k">${v[3]}</div><div class="mut">of your products also sold by other tracked shops</div></div></div>
+ <p class="mut">Who sells the same products cheaper, by how much, and when they change price — that is in the report. We do not show shop names on this page.</p>
+ <a class="cta" href="${smail(d,true)}">Get your free competitor report</a></div>`}
+sin.addEventListener("keydown",ev=>{if(ev.key==="Enter")sshow()});sin.addEventListener("change",sshow);
 q.addEventListener("input",list);q.addEventListener("keydown",ev=>{if(ev.key==="Enter")show(q.value)});
 sug.addEventListener("click",ev=>{const li=ev.target.closest("li");if(li){q.value=li.dataset.b;show(li.dataset.b)}});
 </script></body></html>
