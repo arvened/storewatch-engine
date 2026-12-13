@@ -49,10 +49,16 @@ WORDS = {
     "coffee-capsules": ["kaffeekapseln", "kapsułki", "capsules café", "capsule caffè", "cápsulas", "koffiecups", "nespresso kompatib", "compatibles nespresso"],
     "baby-essentials": ["babyartikel", "windeln", "pieluch", "couches bébé", "pannolini", "pañales", "luiers", "babynahrung", "puériculture", "babyausstattung"],
     "toys": ["spielwaren", "spielzeug", "zabawki", "jouets", "giocattoli", "juguetes", "speelgoed", "lego"],
-    "trading-cards": ["sammelkarten", "trading card", "pokémon", "pokemon", "magic the gathering", "yu-gi-oh", "one piece card", "brettspiele", "gry planszowe", "jeux de société", "giochi da tavolo", "juegos de mesa"],
+    "trading-cards": ["sammelkarten", "trading card", "pokémon", "pokemon", "magic the gathering", "yu-gi-oh", "one piece card"],
     "sneakers": ["sneaker", "buty sportowe", "baskets", "zapatillas"],
     "gadgets": ["saugroboter", "robot sprzątający", "aspirateur robot", "robot aspirapolvere", "robot aspirador", "powerbank", "powerstation", "3d-drucker", "drukarki 3d", "imprimante 3d", "e-scooter", "hulajnog", "smart home"],
     "balcony-solar": ["balkonkraftwerk", "steckersolar", "photovoltaik", "fotowoltaik", "panneaux solaires", "fotovoltaico", "placas solares", "zonnepanelen", "stromspeicher"],
+    "board-games": ["brettspiele", "gesellschaftsspiele", "gry planszowe", "jeux de société", "giochi da tavolo", "juegos de mesa", "bordspellen", "deskové hry"],
+    "bike-parts": ["fahrradteile", "fahrradzubehör", "radsport", "części rowerowe", "pièces vélo", "ricambi bici", "componentes bicicleta", "fietsonderdelen", "bike parts"],
+    "cookware": ["kochgeschirr", "küchenmesser", "garnki", "naczynia kuchenne", "ustensiles de cuisine", "couteaux de cuisine", "pentole", "menaje de cocina", "kookgerei", "keukenmessen"],
+    "tools": ["elektrowerkzeug", "werkzeughandel", "werkzeug", "elektronarzędzia", "narzędzia", "outillage", "utensileria", "herramientas", "gereedschap", "nářadí"],
+    "outdoor": ["outdoorausrüstung", "outdoor-ausrüstung", "bergsport", "sprzęt turystyczny", "équipement outdoor", "randonnée", "alpinismo", "escalada", "kampeerwinkel", "turistické vybavení"],
+    "building-renovation": ["sanitär", "badausstattung", "heizungstechnik", "armatury łazienkowe", "łazienki", "sanitaire", "salle de bain", "rubinetteria", "arredo bagno", "fontanería", "sanitair", "koupelny"],
     "coffee": ["kaffeerösterei", "rösterei", "kaffeebohnen", "palarnia kawy", "kawa ziarnista", "torréfacteur", "torrefazione", "tostadero", "koffiebranderij", "specialty coffee"],
 }
 # niche type -> registry id (or "{cc}" pattern) for readable shops; None = keep as candidate only
@@ -63,6 +69,8 @@ TARGET = {
     "contact-lenses": "lenses", "printer-ink": "ink-{cc}", "olive-oil": "oil-{cc}",
     "coffee-capsules": "capsules", "baby-essentials": "baby", "toys": "toys-eu",
     "trading-cards": "cards", "sneakers": "sneakers", "gadgets": "gadgets", "balcony-solar": "solar-{cc}",
+    "board-games": "boardgames-eu", "bike-parts": "bike-eu", "cookware": "kitchen-eu", "tools": "tools-eu",
+    "outdoor": "outdoor-eu", "building-renovation": "build-eu",
     "coffee": None,
 }
 CC = {"at": "de", "be": "fr", "eu": "eu"}
