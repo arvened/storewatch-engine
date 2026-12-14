@@ -16,3 +16,14 @@ def test_summary_marks_fresh_and_missing():
     assert (ok, total, missing) == (2, 3, ["b"])
     assert "| x | a | — | — | ✅ | 3 | 10 | 1 |" in md
     assert "| off |" not in md
+
+
+def test_switched_off_coffee_market_not_reported(tmp_path):
+    import datetime as dt
+    from niche import status
+    today = dt.date(2026, 12, 14)
+    coffee = {"pl": {"2026-12-14": (60, 10, 3)}, "pl-equip": {"2026-12-01": (60, 10, 3)}}
+    md, ok, total, missing = status.build({"niches": []}, {}, 7, today, coffee, {"pl"})
+    assert "pl-equip" not in md and missing == [] and (ok, total) == (1, 1)
+    md, ok, total, missing = status.build({"niches": []}, {}, 7, today, coffee, None)
+    assert missing == ["pl-equip"]

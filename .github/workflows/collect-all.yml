@@ -273,6 +273,13 @@ jobs:
           path: coffee
           sparse-checkout: usage.csv
           sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          repository: ${{ github.repository_owner }}/Storewatch
+          token: ${{ secrets.DATA_TOKEN }}
+          path: coffee-code
+          sparse-checkout: markets
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -282,7 +289,8 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           python niche/status.py --registry data/niches.json --usage data/usage.csv \
-            --coffee-usage coffee/usage.csv --out data/status/latest.md --telegram
+            --coffee-usage coffee/usage.csv --coffee-markets coffee-code/markets \
+            --out data/status/latest.md --telegram
       - name: Interest (site visits, plugin downloads, worker requests; counts only)
         continue-on-error: true
         env:

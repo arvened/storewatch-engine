@@ -43,7 +43,7 @@ def load_usage(paths):
     return rows
 
 
-def build(registry, usage, days, today, coffee=None):
+def build(registry, usage, days, today, coffee=None, coffee_active=None):
     dates = [today - dt.timedelta(days=i) for i in range(days - 1, -1, -1)]
     head = "| Ниша | Код | " + " | ".join(d.strftime("%d.%m") for d in dates) + " | Магазинов | Запросов | Мин |"
     sep = "|" + "---|" * (len(dates) + 5)
@@ -53,6 +53,8 @@ def build(registry, usage, days, today, coffee=None):
     entries = [e for e in registry.get("niches", []) if e.get("on", True)]
     coffee = coffee or {}
     extra = sorted(m for m in coffee if re.fullmatch(r"[a-z0-9_-]+", m) and m != "market")
+    if coffee_active is not None:  # markets switched off (markets-off/) are not reported as missing
+        extra = [m for m in extra if m in coffee_active]
     for e in entries + [{"id": m, "niche": "coffee", "_coffee": True} for m in extra]:
         m = e["id"]
         days_m = (coffee if e.get("_coffee") else usage).get(m, {})
@@ -72,11 +74,19 @@ def build(registry, usage, days, today, coffee=None):
     return "\n".join(lines) + "\n", ok_today, total, missing
 
 
+def active_markets(folder):
+    if not folder or not os.path.isdir(folder):
+        return None  # folder unknown: keep the old behaviour, report every market
+    return {f[:-4] for f in os.listdir(folder) if f.endswith(".txt")}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--registry", required=True)
     ap.add_argument("--usage", action="append", default=[])
     ap.add_argument("--coffee-usage", default="")
+    ap.add_argument("--coffee-markets", default="",
+                    help="folder with the active coffee market lists (markets/*.txt); others are skipped")
     ap.add_argument("--out", required=True)
     ap.add_argument("--days", type=int, default=7)
     ap.add_argument("--today", default="")
@@ -86,7 +96,8 @@ def main(argv=None):
         registry = json.load(f)
     today = dt.date.fromisoformat(a.today) if a.today else dt.datetime.now(dt.timezone.utc).date()
     md, ok, total, missing = build(registry, load_usage(a.usage), a.days, today,
-                                  load_usage([a.coffee_usage]) if a.coffee_usage else None)
+                                  load_usage([a.coffee_usage]) if a.coffee_usage else None,
+                                  active_markets(a.coffee_markets))
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     with open(a.out, "w", encoding="utf-8") as f:
         f.write(md)
