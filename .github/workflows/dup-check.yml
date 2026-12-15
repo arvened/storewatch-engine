@@ -1,0 +1,29 @@
+name: Dup check (before cleaning git databases)
+# Decision 15.12.2026: read-only check - would cleaning the git databases lose any unique prices?
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Scan every db-* branch, then compare
+        env:
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+        run: |
+          U="https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git"; mkdir -p scans
+          for b in $(git ls-remote --heads "$U" 'db-*' | sed 's#.*refs/heads/##'); do
+            rm -rf db && git clone -q --depth 1 -b "$b" "$U" db 2>/dev/null || { echo "$b: clone failed"; continue; }
+            ls db/storewatch.db.gz.part-* >/dev/null 2>&1 && cat db/storewatch.db.gz.part-* > db/storewatch.db.gz
+            [ -f db/storewatch.db.gz ] || continue
+            gunzip -c db/storewatch.db.gz > s.db && python3 tools/dup_check.py scan s.db "${b#db-}" "scans/${b#db-}.json" && rm -f s.db
+          done
+          python3 tools/dup_check.py report scans | tee report.txt
+          { echo "### Dup check"; echo '```'; head -60 report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
