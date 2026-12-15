@@ -1,0 +1,40 @@
+name: R2 slim (keep R2 under the free 10 GB)
+# Decision 15.12.2026: shrink the R2 copies of niche databases (drop other niches' stores) and report the total.
+# Only the R2 copies change; the databases in git stay as they are.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+
+jobs:
+  slim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Slim every database
+        run: |
+          echo "before:"; bash niche/r2.sh du
+          : > report.tsv
+          for key in $(bash niche/r2.sh ls db/ | awk '{print $4}' | grep 'storewatch.db.gz$'); do
+            n=$(echo "$key" | cut -d/ -f2)
+            rm -f s.gz s.db && bash niche/r2.sh get "$key" s.gz && gunzip -c s.gz > s.db
+            a=$(stat -c %s s.gz)
+            if python3 tools/r2_slim.py s.db "$n"; then
+              gzip -9 -c s.db > s.gz && b=$(stat -c %s s.gz)
+              bash niche/r2.sh put s.gz "$key" && echo "$n	$a	$b" >> report.tsv
+            else
+              echo "$n	$a	unchanged" >> report.tsv
+            fi
+          done
+          echo "after:"; bash niche/r2.sh du
+          { echo "### R2 slim"; echo '```'; column -t report.tsv; bash niche/r2.sh du; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          column -t report.tsv
