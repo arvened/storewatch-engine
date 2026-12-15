@@ -1,0 +1,43 @@
+name: R2 mirror (copy databases to Cloudflare R2)
+# Decision 15.12.2026 ("Сначала- перенос данных"): step 1 — check the R2 keys and copy every niche database
+# (branches db-* of the private data repo) to bucket eupricedata. Git stays the main copy until R2 is verified.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+  R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check keys (write, read back, delete a test file)
+        run: |
+          [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] || { echo "R2 secrets missing"; exit 1; }
+          echo "endpoint: $(bash niche/r2.sh endpoint)"
+          date -u > t.txt && bash niche/r2.sh put t.txt check/test.txt && bash niche/r2.sh get check/test.txt t2.txt && cmp t.txt t2.txt && echo "R2 read/write OK"
+      - name: Copy every db-* branch
+        env:
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+        run: |
+          U="https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git"
+          ok=0; bad=0; : > report.tsv
+          for b in $(git ls-remote --heads "$U" 'db-*' | sed 's#.*refs/heads/##'); do
+            rm -rf db && git clone -q --depth 1 -b "$b" "$U" db 2>/dev/null || { bad=$((bad+1)); echo "$b	clone-failed" >> report.tsv; continue; }
+            ls db/storewatch.db.gz.part-* >/dev/null 2>&1 && cat db/storewatch.db.gz.part-* > db/storewatch.db.gz
+            [ -f db/storewatch.db.gz ] || { echo "$b	empty" >> report.tsv; continue; }
+            gzip -t db/storewatch.db.gz || { bad=$((bad+1)); echo "$b	gzip-broken" >> report.tsv; continue; }
+            n=${b#db-}; sz=$(stat -c %s db/storewatch.db.gz)
+            bash niche/r2.sh put db/storewatch.db.gz "db/$n/storewatch.db.gz" && ok=$((ok+1)) && echo "$b	$sz" >> report.tsv || { bad=$((bad+1)); echo "$b	upload-failed" >> report.tsv; }
+          done
+          echo "copied: $ok, problems: $bad"; sort -t$'\t' -k2 -n report.tsv | column -t
+          echo "--- R2 total ---"; bash niche/r2.sh du
+          { echo "### R2 mirror"; echo "copied $ok, problems $bad"; echo '```'; column -t report.tsv; bash niche/r2.sh du; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
