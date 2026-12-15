@@ -23,4 +23,6 @@ case "$1" in
   ls)  aws s3 ls "s3://$B/${2:-}" --recursive "${A[@]}" ;;
   du)  aws s3 ls "s3://$B/" --recursive --summarize "${A[@]}" | tail -2 ;;
   endpoint) echo "$R2_ENDPOINT" ;;
+  total) aws s3 ls "s3://$B/" --recursive --summarize "${A[@]}" | awk '/Total Size/{print $3}' ;;
+  size)  aws s3 ls "s3://$B/$2" "${A[@]}" | awk '{s+=$3} END{print s+0}' ;;
 esac

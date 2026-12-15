@@ -4,6 +4,26 @@
 set -e
 git config --global user.name "storewatch-bot"
 git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+# 0) Copy to Cloudflare R2 (decision 15.12.2026): only the niche's own stores, and only while R2 stays <= 8 GB
+#    (free plan is 10 GB; Eduard: "Контролируй, пока платить не можем"). Never fails the save.
+if [ -z "${NO_DB:-}" ] && [ -f db-out/storewatch.db.gz ] && [ -n "${R2_ACCESS_KEY_ID:-}" ]; then
+  ( set +e
+    N="${DB_BRANCH:-db-${NICHE}}"; N="${N#db-}"; T=$(mktemp -d)
+    gunzip -c db-out/storewatch.db.gz > "$T/s.db" && { python3 tools/r2_slim.py "$T/s.db" "$N" >/dev/null; gzip -6 -c "$T/s.db" > "$T/s.gz"; }
+    KEY="db/$N/storewatch.db.gz"; NEW=$(stat -c %s "$T/s.gz" 2>/dev/null || echo 0)
+    TOT=$(bash niche/r2.sh total 2>/dev/null); OLD=$(bash niche/r2.sh size "$KEY" 2>/dev/null)
+    if [ "$NEW" -gt 0 ] && [ -n "$TOT" ]; then
+      AFTER=$(( TOT - ${OLD:-0} + NEW ))
+      if [ "$AFTER" -le 8000000000 ]; then
+        bash niche/r2.sh put "$T/s.gz" "$KEY" && echo "R2: $N saved, total $(( AFTER / 1000000 )) MB of 10000"
+      else
+        echo "R2 LIMIT: $N not saved, total would be $(( AFTER / 1000000 )) MB > 8000"
+      fi
+    else
+      echo "R2: $N skipped (no copy or R2 not reachable)"
+    fi
+    rm -rf "$T" ) || true
+fi
 # 1) Database first: its own branch, never conflicts, so a failed report push cannot lose prices.
 # Database: one commit on branch "db-<niche>" (own branch per niche, so niches run in parallel),
 # overwritten every run (repository does not grow). DB_BRANCH overrides the name.

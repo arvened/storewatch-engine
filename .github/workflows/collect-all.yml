@@ -204,6 +204,8 @@ jobs:
         if: always() && steps.list.outputs.ok == 'true'
         env:
           DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: bash niche/save.sh
 
   clients:
@@ -297,6 +299,15 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: python niche/interest.py --out data/status/latest.md --days 7
+      - name: Storage (Cloudflare R2, free up to 10 GB; save stops at 8 GB)
+        continue-on-error: true
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          T=$(bash niche/r2.sh total) || T=""
+          if [ -n "$T" ]; then L="R2: used $(awk "BEGIN{printf \"%.2f\", $T/1e9}") GB of 10 (limit for saving: 8)"; [ "$T" -gt 8000000000 ] && L="$L - LIMIT REACHED, saving stopped"; else L="R2: not reachable"; fi
+          printf '\n## Storage\n- %s\n' "$L" >> data/status/latest.md; echo "$L"
       - name: Keep a dated copy
         run: cp data/status/latest.md "data/status/$(date -u +%F).md"
       - name: Save summary
