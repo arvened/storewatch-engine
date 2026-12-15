@@ -1,0 +1,46 @@
+name: Wayback pilot (archive price history)
+# Decision 15.12.2026: free pilot — how much price history of our products is in the Internet Archive.
+# Manual run only. Writes reports/wayback-pilot/ in the private data repo (store names stay private).
+
+on:
+  workflow_dispatch:
+    inputs:
+      niches:
+        description: "niche codes"
+        default: "pet-de pet-fr"
+
+permissions:
+  contents: read
+
+env:
+  DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: engine
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+          sparse-checkout: |
+            history/pet-de
+            history/pet-fr
+            reports/wayback-pilot
+          sparse-checkout-cone-mode: true
+      - run: python3 engine/tools/wayback_pilot.py data data/reports/wayback-pilot ${{ inputs.niches }}
+      - name: Save
+        working-directory: data
+        run: |
+          git config user.name "eupriceindex-bot"
+          git config user.email "eupriceindex-bot@users.noreply.github.com"
+          git add reports/wayback-pilot
+          git diff --cached --quiet && exit 0
+          git commit -q -m "wayback pilot $(date -u +%F)"
+          for i in 1 2 3 4 5; do git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0; sleep $((RANDOM % 20 + 5)); done
+          exit 1
