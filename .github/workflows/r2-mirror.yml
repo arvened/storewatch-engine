@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # otherwise its token overrides DATA_TOKEN for github.com
       - name: Check keys (write, read back, delete a test file)
         run: |
           [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] || { echo "R2 secrets missing"; exit 1; }

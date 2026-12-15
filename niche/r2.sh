@@ -16,10 +16,10 @@ if [ -z "${R2_ENDPOINT:-}" ]; then
   done
 fi
 [ -n "${R2_ENDPOINT:-}" ] || { echo "R2: bucket $B not reachable (check keys)"; exit 1; }
-A=(--endpoint-url "$R2_ENDPOINT" --only-show-errors)
+A=(--endpoint-url "$R2_ENDPOINT")
 case "$1" in
-  put) aws s3 cp "$2" "s3://$B/$3" "${A[@]}" ;;
-  get) aws s3 cp "s3://$B/$2" "$3" "${A[@]}" ;;
+  put) aws s3 cp "$2" "s3://$B/$3" "${A[@]}" --only-show-errors ;;
+  get) aws s3 cp "s3://$B/$2" "$3" "${A[@]}" --only-show-errors ;;
   ls)  aws s3 ls "s3://$B/${2:-}" --recursive "${A[@]}" ;;
   du)  aws s3 ls "s3://$B/" --recursive --summarize "${A[@]}" | tail -2 ;;
   endpoint) echo "$R2_ENDPOINT" ;;
