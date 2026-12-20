@@ -23,6 +23,7 @@ case "$NICHE $NICHE_STORES" in *github_pat_*|*ghp_*|*gho_*|*ghs_*) echo "A token
 case "$NICHE" in *[!a-z0-9_-]*|"") echo "NICHE must be a-z 0-9 _ -"; exit 2;; esac
 
 DAY=$(date -u +%F)
+START=$(date +%s)
 # Backup scheduled runs: nothing to do if this niche was already collected today.
 if { [ "${GITHUB_EVENT_NAME:-}" = "schedule" ] || [ "${AUTO_RUN:-}" = "1" ]; } && grep -q "^$DAY,$NICHE," "$DATA_DIR/usage.csv" 2>/dev/null; then
   echo "already collected today - backup run skipped"
@@ -55,12 +56,20 @@ STATUS=0
     --usage "$DATA_DIR/usage.csv"
   code=$?
   echo "run exit code: $code"
-  # Opt-in per niche (GTIN_COMPARE=1): barcodes from Shopify product pages, before the export.
-  [ "${GTIN_COMPARE:-}" = "1" ] && python -m storewatch gtin-fill --market "$NICHE"
+  # Prices first (fix 20.12.2026): the day's history and database are saved BEFORE barcode reading,
+  # so a slow gtin-fill can never lose the day's prices (17-20.12 it ran into the hard stop).
   if [ -z "$(ls -A "$DATA_DIR/history/$NICHE")" ]; then
     python -m storewatch export --market "$NICHE" --all --gtin --csv "$DATA_DIR/history/$NICHE/backfill-$DAY.csv.gz"
   else
     python -m storewatch export --market "$NICHE" --gtin --csv "$DATA_DIR/history/$NICHE/$DAY.csv.gz"
+  fi
+  gzip -c "$STOREWATCH_DB" > "$DB_DIR/storewatch.db.gz"
+  # Opt-in per niche (GTIN_COMPARE=1): barcodes from Shopify product pages, with a time cap that ends
+  # 15 min before the workflow's hard stop (LIMIT_MIN+20). Found barcodes reach the history next day.
+  if [ "${GTIN_COMPARE:-}" = "1" ]; then
+    GT_LEFT=$(( START + (${LIMIT_MIN:-60} + 5) * 60 - $(date +%s) ))
+    if [ "$GT_LEFT" -gt 60 ]; then timeout "$GT_LEFT" python -m storewatch gtin-fill --market "$NICHE" || echo "gtin-fill stopped: $?"
+    else echo "gtin-fill skipped: no time left"; fi
   fi
   if [ "${GTIN_COMPARE:-}" = "1" ]; then
     python -m storewatch compare --market "$NICHE" --ebay \
