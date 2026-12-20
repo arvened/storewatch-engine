@@ -59,12 +59,21 @@ jobs:
       - id: plan
         env:
           ONLY: ${{ github.event.inputs.only }}
+          MODE: ${{ github.event.inputs.mode }}
         run: |
           ONLY=$(printf '%s' "$ONLY" | tr '[:upper:]' '[:lower:]')
+          # Quiet niches (decision 20.12.2026): "every": N in the registry = collect once in N days.
+          # The day number (UTC) plus the niche's position spreads them over the days.
+          # A manual run with "only", or mode=check, ignores "every".
+          DAY=$(( $(date -u +%s) / 86400 ))
+          [ "$MODE" = "check" ] && DAY=-1
           # Only positions go into the matrix (public); the job reads its own entry privately.
-          M=$(jq -c --arg only "$ONLY" '
+          M=$(jq -c --arg only "$ONLY" --argjson day "$DAY" '
                 [.niches | to_entries[] | select(.value.on != false) | .value.id as $id
-                 | select($only == "" or (($only | split(" ")) | index($id))) | .key]' data/niches.json)
+                 | (.value.every // 1) as $every
+                 | select(if $only != "" then (($only | split(" ")) | index($id))
+                          else ($day < 0 or $every <= 1 or ((($day + .key) % $every) == 0)) end)
+                 | .key]' data/niches.json)
           N=$(echo "$M" | jq length)
           echo "entries: $N"
           echo "matrix=$M" >> "$GITHUB_OUTPUT"

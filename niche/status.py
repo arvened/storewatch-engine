@@ -63,7 +63,9 @@ def build(registry, usage, days, today, coffee=None, coffee_active=None):
         sec, req, st = days_m[last] if last else (0, 0, 0)
         lines.append(f"| {e.get('niche', '')} | {m} | " + " | ".join(marks) +
                      f" | {st} | {req} | {round(sec / 60)} |")
-        if today.isoformat() in days_m or (today - dt.timedelta(days=1)).isoformat() in days_m:
+        # a niche collected once in N days ("every": N, decision 20.12.2026) is fresh for N days
+        every = max(1, int(e.get("every", 1) or 1))
+        if any((today - dt.timedelta(days=k)).isoformat() in days_m for k in range(every + 1)):
             ok_today += 1
         else:
             missing.append(m)
