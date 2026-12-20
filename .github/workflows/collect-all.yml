@@ -317,6 +317,18 @@ jobs:
           T=$(bash niche/r2.sh total) || T=""
           if [ -n "$T" ]; then L="R2: used $(awk "BEGIN{printf \"%.2f\", $T/1e9}") GB of 10 (limit for saving: 8)"; [ "$T" -gt 8000000000 ] && L="$L - LIMIT REACHED, saving stopped"; else L="R2: not reachable"; fi
           printf '\n## Storage\n- %s\n' "$L" >> data/status/latest.md; echo "$L"
+      - name: Archive control - every niche saved today? (main law 20.12.2026)
+        id: archive
+        if: github.event.inputs.mode != 'check' && github.event.inputs.only == ''
+        continue-on-error: true
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+        run: |
+          python niche/archive_check.py --registry data/niches.json --usage data/usage.csv \
+            --saved data/status/saved.csv --history data/history --out data/status/latest.md \
+            ${R2_ACCESS_KEY_ID:+--expect-r2} --telegram
       - name: Keep a dated copy
         run: cp data/status/latest.md "data/status/$(date -u +%F).md"
       - name: Save summary
@@ -324,3 +336,8 @@ jobs:
           DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
           NO_DB: "1"
         run: bash niche/save.sh
+      - name: Fail the run on archive gaps (details in status/latest.md, section "Архив")
+        if: steps.archive.conclusion != 'skipped' && steps.archive.outputs.gaps != '0'
+        run: |
+          echo "::error::Archive gaps in ${{ steps.archive.outputs.gaps }} niche(s): a collected day was not saved. See status/latest.md in the private repository."
+          exit 1

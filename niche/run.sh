@@ -63,7 +63,8 @@ STATUS=0
   else
     python -m storewatch export --market "$NICHE" --gtin --csv "$DATA_DIR/history/$NICHE/$DAY.csv.gz"
   fi
-  gzip -c "$STOREWATCH_DB" > "$DB_DIR/storewatch.db.gz"
+  gzip -c "$STOREWATCH_DB" > "$DB_DIR/.db-tmp.gz" && mv "$DB_DIR/.db-tmp.gz" "$DB_DIR/storewatch.db.gz" \
+    && echo "$DAY" > "$DB_DIR/saved_day"
   # Opt-in per niche (GTIN_COMPARE=1): barcodes from Shopify product pages, with a time cap that ends
   # 15 min before the workflow's hard stop (LIMIT_MIN+20). Found barcodes reach the history next day.
   if [ "${GTIN_COMPARE:-}" = "1" ]; then
@@ -83,7 +84,8 @@ code=$?
 # 0 = all stores read; 4 = some stores unreadable (listed in the private report). Both are normal.
 if [ "$code" -ne 0 ] && [ "$code" -ne 4 ]; then STATUS=$code; fi
 
-gzip -c "$STOREWATCH_DB" > "$DB_DIR/storewatch.db.gz" 2>/dev/null || true
+# write to a temp file first: a hard stop in the middle must not leave a broken database
+gzip -c "$STOREWATCH_DB" > "$DB_DIR/.db-tmp.gz" 2>/dev/null && mv "$DB_DIR/.db-tmp.gz" "$DB_DIR/storewatch.db.gz" || rm -f "$DB_DIR/.db-tmp.gz"
 N=$(grep -cvE '^\s*(#|$)' "$STORES" || true)
 rm -rf "$WORK"
 
