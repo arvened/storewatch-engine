@@ -1,0 +1,38 @@
+name: Audience report (who visits the site; on demand)
+# Writes status/audience.md to the private data repo: countries, sources, pages, devices, bots.
+# Aggregates from Cloudflare analytics only. Nothing is printed to the public log.
+on:
+  workflow_dispatch:
+    inputs:
+      days: {description: "Days for the full daily table", default: "7"}
+permissions:
+  contents: read
+env:
+  DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+          sparse-checkout: status
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Build report (private)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: python niche/audience.py --out data/status/audience.md --days "${{ github.event.inputs.days || '7' }}" > /dev/null
+      - name: Save to data repo
+        working-directory: data
+        run: |
+          git config user.name "storewatch-bot"; git config user.email "bot@users.noreply.github.com"
+          git add status/audience.md
+          git diff --cached --quiet && { echo "no change"; exit 0; }
+          git commit -q -m "audience report $(date -u +%F)"
+          for i in 1 2 3; do git pull -q --rebase && git push -q && exit 0; sleep 5; done; exit 1
