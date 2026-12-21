@@ -1,0 +1,53 @@
+name: Watchdog (daily snapshots)
+
+# Hourly from 12:00 to 20:00 UTC (the collection run takes most of the day). For each enabled niche
+# it checks that a fresh snapshot exists in the PRIVATE data repo (niche/watchdog.sh). If something is
+# missing, it opens ONE issue per day in the data repo listing the niche ids only (no store names,
+# prices or products). It never changes data or code. If the check itself fails, the failed run
+# e-mails the repo owner by default.
+on:
+  schedule:
+    - cron: "17 12-20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout engine (public, for the script)
+        uses: actions/checkout@v4
+      - name: Checkout data repo (private, sparse)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+          sparse-checkout: |
+            niches.json
+            history
+          sparse-checkout-cone-mode: false
+      - name: Find missing snapshots
+        id: check
+        run: |
+          TODAY=$(date -u +%F)
+          bash niche/watchdog.sh data "$TODAY" > missing.txt
+          N=$(wc -l < missing.txt)
+          echo "count=$N" >> "$GITHUB_OUTPUT"
+          echo "today=$TODAY" >> "$GITHUB_OUTPUT"
+          echo "Missing: $N"
+      - name: Open one issue per day if something is missing
+        if: steps.check.outputs.count != '0'
+        env:
+          GH_TOKEN: ${{ secrets.DATA_TOKEN }}
+          DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+          TODAY: ${{ steps.check.outputs.today }}
+        run: |
+          TITLE="Watchdog $TODAY: missing snapshots"
+          if gh issue list -R "$DATA_REPO" --state all --search "\"$TITLE\" in:title" --json title -q '.[].title' | grep -qxF "$TITLE"; then
+            echo "Issue already exists for today"; exit 0
+          fi
+          gh issue create -R "$DATA_REPO" --title "$TITLE" --body-file missing.txt
