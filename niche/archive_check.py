@@ -35,13 +35,14 @@ def load_usage(path):
 
 
 def load_saved(path):
-    """(day, niche, kind) -> data day stamped on the saved database ('' if none)."""
+    """(day, niche, kind) -> set of data days stamped on the saved databases that day.
+    A set: a later backup run that skipped the niche may add a row without a stamp (21.12.2026)."""
     out = {}
     if path and os.path.exists(path):
         with open(path, encoding="utf-8", newline="") as f:
             for row in csv.reader(f):
                 if len(row) >= 3:
-                    out[(row[0], row[1], row[2])] = row[3] if len(row) > 3 else ""
+                    out.setdefault((row[0], row[1], row[2]), set()).add(row[3] if len(row) > 3 else "")
     return out
 
 
@@ -74,9 +75,9 @@ def check(registry, usage, saved, history_dir, today, expect_r2=False, only=None
             continue  # quiet niche, collected earlier within its N days
         if not history_ok(os.path.join(history_dir, n), t):
             gaps.append((n, "собрана, но в архив (history) день не записан"))
-        if saved.get((t, n, "db")) != t:
+        if t not in saved.get((t, n, "db"), set()):
             gaps.append((n, "база не обновлена за сегодня"))
-        if expect_r2 and saved.get((t, n, "r2")) != t:
+        if expect_r2 and t not in saved.get((t, n, "r2"), set()):
             gaps.append((n, "копия в R2 не ушла"))
     return checked, gaps
 

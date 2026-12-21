@@ -16,7 +16,7 @@ if [ -z "${NO_DB:-}" ] && [ -f db-out/storewatch.db.gz ] && [ -n "${R2_ACCESS_KE
       AFTER=$(( TOT - ${OLD:-0} + NEW ))
       if [ "$AFTER" -le 8000000000 ]; then
         bash niche/r2.sh put "$T/s.gz" "$KEY" && echo "R2: $N saved, total $(( AFTER / 1000000 )) MB of 10000" \
-          && mkdir -p data/status && echo "$(date -u +%F),$N,r2,$(cat db-out/saved_day 2>/dev/null)" >> data/status/saved.csv
+          && [ -s db-out/saved_day ] && mkdir -p data/status && echo "$(date -u +%F),$N,r2,$(cat db-out/saved_day)" >> data/status/saved.csv
       else
         echo "R2 LIMIT: $N not saved, total would be $(( AFTER / 1000000 )) MB > 8000"
       fi
@@ -42,7 +42,8 @@ if [ -z "${NO_DB:-}" ] && [ -f db-out/storewatch.db.gz ]; then
   for i in 1 2 3 4; do
     if git push -q -f "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git" "$B" > /tmp/dbpush.log 2>&1; then
       # archive control (main law 20.12.2026): which data day this saved database holds
-      mkdir -p ../data/status && echo "$(date -u +%F),${B#db-},db,$(cat saved_day 2>/dev/null)" >> ../data/status/saved.csv
+      # only a run that collected writes a row (a backup run that skipped the niche has no saved_day)
+      if [ -s saved_day ]; then mkdir -p ../data/status && echo "$(date -u +%F),${B#db-},db,$(cat saved_day)" >> ../data/status/saved.csv; fi
       exit 0
     fi
     sleep $((i * 10))
