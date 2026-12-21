@@ -1,0 +1,71 @@
+name: Billing (orders, invoices, payments)
+# Decision 21.12.2026, 11:53. New orders -> invoice PDF by email, monobank statement -> paid, next month's invoice.
+# Code: billing/billing.py. Private data only in storewatch-data/billing/ (this public log shows counts only).
+# Secrets: DATA_TOKEN, BREVO_API_KEY, MONO_TOKEN, INVOICE_NAME, INVOICE_ADDRESS, INVOICE_TAX_ID,
+#          INVOICE_BANK_SEPA, INVOICE_BANK_SWIFT.
+# Variables: BILLING_LIVE (yes = real clients; anything else = test mode), BILLING_TEST_TO (test inbox), TERMS_URL.
+
+on:
+  schedule:
+    - cron: "17 5-19/2 * * *"   # every 2 hours, 07:17-21:17 Kyiv
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: billing
+  cancel-in-progress: false
+
+env:
+  DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+
+jobs:
+  cycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: engine
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+          sparse-checkout: |
+            billing
+            niches.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          pip install -q "fpdf2>=2.7,<3"
+          [ -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ] || { sudo apt-get -qq update && sudo apt-get -qq install -y fonts-dejavu-core >/dev/null; }
+      - name: Orders, payments, renewals
+        env:
+          DATA_DIR: data
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+          MONO_TOKEN: ${{ secrets.MONO_TOKEN }}
+          INVOICE_NAME: ${{ secrets.INVOICE_NAME }}
+          INVOICE_ADDRESS: ${{ secrets.INVOICE_ADDRESS }}
+          INVOICE_TAX_ID: ${{ secrets.INVOICE_TAX_ID }}
+          INVOICE_BANK_SEPA: ${{ secrets.INVOICE_BANK_SEPA }}
+          INVOICE_BANK_SWIFT: ${{ secrets.INVOICE_BANK_SWIFT }}
+          BILLING_LIVE: ${{ vars.BILLING_LIVE }}
+          BILLING_TEST_TO: ${{ vars.BILLING_TEST_TO }}
+          TERMS_URL: ${{ vars.TERMS_URL }}
+        run: python engine/billing/billing.py cycle
+      - name: Save (private repo)
+        if: always()
+        working-directory: data
+        run: |
+          git config user.name "eupriceindex-bot"
+          git config user.email "eupriceindex-bot@users.noreply.github.com"
+          git add -A billing 2>/dev/null || true
+          git diff --cached --quiet && exit 0
+          git commit -q -m "billing $(date -u +%F' '%H:%M)"
+          for i in 1 2 3; do git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0; sleep 10; done
+          echo "billing: save failed"; exit 1

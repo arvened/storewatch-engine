@@ -1,0 +1,12 @@
+# Deployed by .github/workflows/orders-worker.yml, only when run by hand (no secrets here).
+# Order form for brand plans (decision 21.12.2026, 11:53). Not linked from eupriceindex.com until Eduard says «публикуй».
+# The address order.eupriceindex.com is added later the same way as check.eupriceindex.com:
+#   routes = [{ pattern = "order.eupriceindex.com", custom_domain = true }]
+name = "eupriceindex-orders"
+main = "order-worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[vars]
+DATA_REPO = "arvened/storewatch-data"
+GOVERNING_LAW = ""
