@@ -22,7 +22,9 @@ MAX_RATIO = 3.0
 
 # Country domain / store-list tag -> currency, for EU and nearby countries that do not use the euro.
 NON_EUR = {"uk": "GBP", "pl": "PLN", "cz": "CZK", "hu": "HUF", "ro": "RON", "bg": "BGN", "se": "SEK",
-           "dk": "DKK", "no": "NOK", "ch": "CHF"}
+           "dk": "DKK", "no": "NOK", "ch": "CHF",
+           # new regions (decision 21.12.2026): ".com" shops of the USA carry "(US)" in the store-list name
+           "us": "USD", "br": "BRL", "mx": "MXN"}
 
 
 def store_currency(name: str, url: str) -> str:
