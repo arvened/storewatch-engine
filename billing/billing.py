@@ -28,7 +28,10 @@ PLANS = {  # site eupriceindex.com/brands/ (21.12.2026)
 }
 SEPA = set("AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE "
            "IS LI NO CH GB MC SM VA AD".split())
-SENDER = {"name": "EU Price Index", "email": "partners@eupriceindex.com"}   # domain authenticated in Brevo
+# From: an address on eupriceindex.com, the domain authenticated in Brevo (better delivery than a gmail.com sender);
+# replies go straight to the working mailbox. Both can be changed with repository variables, no code change.
+SENDER = {"name": "EU Price Index", "email": os.environ.get("BILLING_FROM") or "partners@eupriceindex.com"}
+REPLY_TO = {"email": os.environ.get("BILLING_REPLY_TO") or "eupriceindex@gmail.com"}
 COPY_TO = os.environ.get("BILLING_COPY_TO", "eupriceindex@gmail.com")      # Eduard sees every email sent
 INV_RE = re.compile(r"EPI[\s\-_]*(\d{4})[\s\-_]*(\d{3})", re.I)
 EUR, USD = 978, 840
@@ -87,7 +90,7 @@ def send(to, subject, text, attachments=(), kind="mail"):
         subject = f"[TEST] {subject}"
         text = f"(Test mode. In live mode this would go to: {to})\n\n{text}"
         to = test_to
-    msg = {"sender": SENDER, "to": [{"email": to}], "replyTo": SENDER, "subject": subject, "textContent": text}
+    msg = {"sender": SENDER, "to": [{"email": to}], "replyTo": REPLY_TO, "subject": subject, "textContent": text}
     if live and COPY_TO and COPY_TO.lower() != to.lower():
         msg["bcc"] = [{"email": COPY_TO}]
     if attachments:

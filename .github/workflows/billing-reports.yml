@@ -75,6 +75,8 @@ jobs:
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           BILLING_LIVE: ${{ vars.BILLING_LIVE }}
           BILLING_TEST_TO: ${{ vars.BILLING_TEST_TO }}
+          BILLING_FROM: ${{ vars.BILLING_FROM }}
+          BILLING_REPLY_TO: ${{ vars.BILLING_REPLY_TO }}
           BILLING_REPORT_TEST: ${{ inputs.test_brand }}
         run: python3 engine/billing/billing.py reports /tmp/db
       - name: Save (private repo)

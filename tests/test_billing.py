@@ -58,6 +58,7 @@ class Billing(unittest.TestCase):
         self.assertTrue(mail["subject"].startswith("[TEST]"))
         self.assertNotIn("bcc", mail)
         self.assertEqual(mail["sender"]["email"], "partners@eupriceindex.com")
+        self.assertEqual(mail["replyTo"]["email"], "eupriceindex@gmail.com")
 
     def test_invoice_waits_without_bank_details(self):
         os.environ.pop("INVOICE_BANK_SEPA")
