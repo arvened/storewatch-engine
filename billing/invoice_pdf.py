@@ -7,7 +7,6 @@ Seller details come ONLY from environment variables (GitHub Secrets), never from
   INVOICE_BANK_SEPA / INVOICE_BANK_SWIFT  multi-line payment details copied from the bank app
 """
 import os
-from fpdf import FPDF
 
 FONT_DIRS = ["/usr/share/fonts/truetype/dejavu"]
 VAT_LINE = ("VAT: not charged. The seller is a Ukrainian single-tax payer (group 3) and is not a VAT payer. "
@@ -41,6 +40,7 @@ def _safe(t, latin):
 
 def make(path, inv, client, bank_block, s):
     """inv: {no, date, due, period, plan_label, plan_desc, amount, currency}; client: order fields."""
+    from fpdf import FPDF          # only the invoice job installs fpdf2; the weekly report job does not need it
     pdf = FPDF(format="A4")
     pdf.set_auto_page_break(True, 15)
     pdf.add_page()
