@@ -20,6 +20,11 @@ on:
       limit:
         description: "classify: max domains to open (per run)"
         default: "6000"
+      region:
+        description: "new region (decision 21.12.2026): us, br or mx; empty = Europe as before"
+        type: choice
+        options: ["", us, br, mx]
+        default: ""
 
 permissions:
   contents: read
@@ -76,12 +81,19 @@ jobs:
           LIMIT: ${{ github.event.inputs.limit || '12000' }}
         run: |
           curl -sSL -o /tmp/stats.csv "$WDC"
-          python niche/discover.py classify /tmp/stats.csv data/discovery --limit "$LIMIT"
+          R="${{ github.event.inputs.region }}"
+          if [ -n "$R" ]; then
+            python niche/discover.py classify-region /tmp/stats.csv "data/discovery-$R" --region "$R" --limit "$LIMIT"
+          else
+            python niche/discover.py classify /tmp/stats.csv data/discovery --limit "$LIMIT"
+          fi
       - name: Check candidates (output private)
         if: steps.step.outputs.step == 'check'
         env:
           ONLY: ${{ github.event.inputs.only }}
-        run: python niche/discover.py check data/discovery --only "$ONLY"
+        run: |
+          R="${{ github.event.inputs.region }}"
+          python niche/discover.py check "data/discovery${R:+-$R}" --only "$ONLY"
       - name: Save to private repository
         if: always() && steps.step.outputs.step != 'probe'
         env:

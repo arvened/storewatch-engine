@@ -182,6 +182,167 @@ def classify(stats: str, out: Path, limit: int) -> None:
     print("not sorted:", stats_n)
 
 
+# --- New regions (decision 21.12.2026: USA first, then Brazil and Mexico, small start) ---------
+# Same Web Data Commons list, but domains of the region; the home page must show the region's
+# currency (Shopify.currency / priceCurrency / og price currency). Readable shops are only listed
+# as candidates (discovery-<region>/checked.tsv): they join a store list by hand, after the owner
+# has seen the list.
+REGIONS = {
+    "us": {"suffixes": (".com", ".us"), "currency": "USD", "country": "US", "need_currency": True},
+    "br": {"suffixes": (".com.br", ".br"), "currency": "BRL", "country": "BR", "need_currency": False},
+    "mx": {"suffixes": (".com.mx", ".mx"), "currency": "MXN", "country": "MX", "need_currency": False},
+}
+REGION_WORDS = {
+    "us": {
+        "cosmetics": ["skincare", "skin care", "makeup", "cosmetics", "beauty products", "haircare", "hair care",
+                      "moisturizer", "serum", "cleanser", "lipstick", "sunscreen", "k-beauty"],
+        "petfood": ["dog food", "cat food", "pet food", "pet supplies", "dog treats", "cat treats", "cat litter",
+                    "pet store", "kibble", "for dogs", "for cats", "pet shop"],
+        "toys": ["toys", "toy store", "toy shop", "puzzles", "board games", "plush", "lego", "dolls",
+                 "action figures", "educational toys", "stem toys", "baby toys"],
+        "electronics": ["electronics", "headphones", "earbuds", "laptops", "smartphones", "speakers", "chargers",
+                        "smart home", "cameras", "gaming", "monitors", "tablets", "power bank", "drones"],
+    },
+    "br": {
+        "cosmetics": ["cosméticos", "cosmeticos", "maquiagem", "skincare", "cuidados com a pele", "perfumaria",
+                      "beleza", "hidratante", "batom", "protetor solar", "cabelos"],
+        "petfood": ["ração", "racao", "pet shop", "petshop", "cães", "gatos", "cachorro", "petiscos",
+                    "areia para gatos", "rações", "mundo pet"],
+        "electronics": ["eletrônicos", "eletronicos", "celulares", "smartphones", "fones de ouvido", "informática",
+                        "notebooks", "caixa de som", "carregadores", "smartwatch", "games", "acessórios para celular"],
+    },
+    "mx": {
+        "cosmetics": ["maquillaje", "cosméticos", "cosmeticos", "cuidado de la piel", "skincare", "belleza",
+                      "perfumería", "labiales", "protector solar", "cuidado del cabello", "dermocosmética"],
+        "petfood": ["alimento para perro", "alimento para gato", "croquetas", "mascotas", "perros", "gatos",
+                    "premios para perro", "arena para gato", "tienda de mascotas", "pet shop"],
+        "electronics": ["electrónica", "electronica", "celulares", "audífonos", "audifonos", "computadoras",
+                        "laptops", "bocinas", "cargadores", "videojuegos", "pantallas", "smartwatch"],
+    },
+}
+CURRENCY_RES = [
+    re.compile(r'Shopify\.currency\s*=\s*\{\s*"active"\s*:\s*"([A-Z]{3})"'),
+    re.compile(r'"priceCurrency"\s*:\s*"([A-Z]{3})"'),
+    re.compile(r'(?:og|product):price:currency"\s+content="([A-Z]{3})"'),
+    re.compile(r'"currency(?:Code)?"\s*:\s*"([A-Z]{3})"'),
+]
+SHOPIFY_COUNTRY = re.compile(r'Shopify\.country\s*=\s*"([A-Z]{2})"')
+
+
+def page_currency(body: str) -> tuple[set[str], str | None]:
+    """Currencies the home page names, and Shopify's shop country if it is a Shopify shop."""
+    cur = set()
+    for rx in CURRENCY_RES:
+        cur.update(rx.findall(body[:600000]))
+    m = SHOPIFY_COUNTRY.search(body)
+    return cur, (m.group(1) if m else None)
+
+
+def region_ok(body: str, reg: dict) -> tuple[bool, str]:
+    cur, country = page_currency(body)
+    if country and country != reg["country"]:
+        return False, f"country {country}"
+    if cur and reg["currency"] not in cur:
+        return False, "currency " + ",".join(sorted(cur))
+    if not cur and reg["need_currency"]:
+        return False, "no currency"
+    return True, reg["currency"] if reg["currency"] in cur else "tld"
+
+
+def in_region(dom: str, reg: dict) -> bool:
+    return dom.endswith(reg["suffixes"])   # ".com.br" ends with ".br", so ".com" stays the USA
+
+
+def score_words(words: dict, text: str, head: str) -> tuple[str | None, int]:
+    best, best_n, second = None, 0, 0
+    for niche, ws in words.items():
+        hits = {w for w in ws if w in text}
+        n = len(hits) + (2 if any(w in head for w in hits) else 0)
+        if n > best_n:
+            best, second, best_n = niche, best_n, n
+        elif n > second:
+            second = n
+    if best_n >= 3 and best_n > second:
+        return best, best_n
+    return None, best_n
+
+
+def classify_region(stats: str, out: Path, region: str, limit: int) -> None:
+    reg, words = REGIONS[region], REGION_WORDS[region]
+    out.mkdir(parents=True, exist_ok=True)
+    seen_f = out / "seen.txt"
+    seen = set(seen_f.read_text().split()) if seen_f.exists() else set()
+    rows = []
+    with open(stats, encoding="utf-8", errors="replace") as f:
+        next(f)
+        for line in f:
+            p = line.split("\t")
+            if len(p) < 3:
+                continue
+            dom = p[0].strip().lower().rstrip(".").removeprefix("www.")
+            if dom in seen or not in_region(dom, reg):
+                continue
+            try:
+                ent = int(float(p[2]))
+            except ValueError:
+                continue
+            if ent >= MIN_ENTITIES:
+                rows.append((ent, dom))
+    rows.sort(reverse=True)
+    todo = rows[:limit]
+    print(f"{region}: domains with >= {MIN_ENTITIES} products not yet seen: {len(rows)}; opening {len(todo)}")
+    client_local = __import__("threading").local()
+
+    def one(item):
+        ent, dom = item
+        c = getattr(client_local, "c", None) or HttpClient(delay=0, timeout=12, retries=0)
+        client_local.c = c
+        for base in (f"https://{dom}", f"https://www.{dom}"):
+            try:
+                if not c.allowed(base, base + "/"):
+                    return dom, None, 0, "", ent, "robots", ""
+            except Exception:
+                continue
+            try:
+                r = c.get(base + "/", accept="text/html")
+            except Exception:
+                continue
+            if r.status == 200 and r.body:
+                try:
+                    ok, why = region_ok(r.body, reg)
+                    if not ok:
+                        return dom, None, 0, "", ent, "other-region", why
+                    title, text = page_text(r.body)
+                    niche, n = score_words(words, text, title.lower())
+                except Exception:
+                    return dom, None, 0, "", ent, "noanswer", ""
+                return dom, niche, n, title, ent, base, why
+        return dom, None, 0, "", ent, "noanswer", ""
+
+    found: dict[str, list[str]] = {}
+    stats_n = {"robots": 0, "noanswer": 0, "other-region": 0, "unsorted": 0}
+    with cf.ThreadPoolExecutor(24) as ex:
+        for dom, niche, n, title, ent, base, why in ex.map(one, todo):
+            seen.add(dom)
+            if base in ("robots", "noanswer", "other-region"):
+                stats_n[base] += 1
+            elif not niche:
+                stats_n["unsorted"] += 1
+            else:
+                clean = re.sub(r"[|#\s]+", " ", title)[:70].strip()
+                found.setdefault(niche, []).append(
+                    f"{base} | {clean}   # cc={region} cur={why} score={n} products={ent}")
+    seen_f.write_text("\n".join(sorted(seen)) + "\n")
+    day = dt.date.today().isoformat()
+    for niche, lines in found.items():
+        f = out / f"{niche}.txt"
+        old = f.read_text(encoding="utf-8").splitlines() if f.exists() else [
+            f"# Кандидаты {region.upper()} из Web Data Commons (не проверены). Формат: адрес | заголовок   # регион, валюта, баллы, товаров"]
+        f.write_text("\n".join(old + [f"# --- {day}"] + lines) + "\n", encoding="utf-8")
+    print("sorted into niches:", {k: len(v) for k, v in sorted(found.items())})
+    print("not sorted:", stats_n)
+
+
 EU_CC = {"at", "be", "bg", "hr", "cy", "cz", "dk", "ee", "fi", "fr", "de", "gr", "hu", "ie", "it", "lv", "lt",
          "lu", "mt", "nl", "pl", "pt", "ro", "sk", "si", "es", "se"}
 NEW_CC = {"cheese": {"pages": 300, "minutes": 40}, "cosmetics": {"pages": 200, "minutes": 40},
@@ -222,14 +383,15 @@ def check(out: Path, only: str, per_niche: int = 80) -> None:
     done = {l.split("\t")[0] for l in done_f.read_text().splitlines()} if done_f.exists() else set()
     for f in sorted(out.glob("*.txt")):
         niche = f.stem
-        if niche not in WORDS:
+        region_dir = out.name.startswith("discovery-")
+        if niche not in WORDS and not region_dir:
             continue
         rows = [l for l in f.read_text(encoding="utf-8").splitlines() if l.startswith("http")]
         n = 0
         for l in rows:
             url = l.split("|")[0].strip()
             cc = re.search(r"cc=(\w+)", l).group(1)
-            tgt = TARGET.get(niche)
+            tgt = None if region_dir else TARGET.get(niche)   # regions: candidates only, lists by hand
             tgt = tgt.replace("{cc}", cc) if tgt else None
             if want and (tgt not in want and niche not in want):
                 continue
@@ -246,15 +408,16 @@ def check(out: Path, only: str, per_niche: int = 80) -> None:
             p = subprocess.run([sys.executable, "-m", "storewatch", "check", url], capture_output=True,
                                text=True, timeout=180, env={**os.environ, "STOREWATCH_BROWSER_PAGES": "15"})
             ok = p.returncode == 0
+            facts = " ".join(l.strip() for l in p.stdout.splitlines() if l.startswith(("Платформа", "Товаров")))
         except subprocess.TimeoutExpired:
-            ok = False
-        return url, line, niche, tgt, ok
+            ok, facts = False, "timeout"
+        return url, line, niche, tgt, ok, facts
 
     added: dict[str, int] = {}
     results = []
     with cf.ThreadPoolExecutor(8) as ex:
-        for url, line, niche, tgt, ok in ex.map(run, jobs):
-            results.append(f"{url}\t{niche}\t{'ok' if ok else 'fail'}\t{day}")
+        for url, line, niche, tgt, ok, facts in ex.map(run, jobs):
+            results.append(f"{url}\t{niche}\t{'ok' if ok else 'fail'}\t{day}\t{facts}")
             if ok and tgt and tgt not in reg and NEW_CC.get(niche) and tgt.rsplit("-", 1)[-1] in EU_CC:
                 # a readable shop in a country this niche does not have yet: open the country (decision 11.12.2026)
                 reg[tgt] = new_country(data, tgt, niche, day)
@@ -272,13 +435,16 @@ def check(out: Path, only: str, per_niche: int = 80) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("step", choices=["classify", "check"])
+    ap.add_argument("step", choices=["classify", "check", "classify-region"])
     ap.add_argument("a")
     ap.add_argument("b", nargs="?")
     ap.add_argument("--limit", type=int, default=6000)
     ap.add_argument("--only", default="")
+    ap.add_argument("--region", choices=sorted(REGIONS), default="us")
     a = ap.parse_args()
-    if a.step == "classify":
+    if a.step == "classify-region":
+        classify_region(a.a, Path(a.b), a.region, a.limit)
+    elif a.step == "classify":
         classify(a.a, Path(a.b), a.limit)
     else:
         check(Path(a.a), a.only)
