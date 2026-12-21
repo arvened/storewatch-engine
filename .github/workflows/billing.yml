@@ -56,6 +56,8 @@ jobs:
           INVOICE_BANK_SWIFT: ${{ secrets.INVOICE_BANK_SWIFT }}
           BILLING_LIVE: ${{ vars.BILLING_LIVE }}
           BILLING_TEST_TO: ${{ vars.BILLING_TEST_TO }}
+          BILLING_FROM: ${{ vars.BILLING_FROM }}
+          BILLING_REPLY_TO: ${{ vars.BILLING_REPLY_TO }}
           TERMS_URL: ${{ vars.TERMS_URL }}
         run: python engine/billing/billing.py cycle
       - name: Save (private repo)
