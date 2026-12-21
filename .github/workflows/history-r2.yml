@@ -1,0 +1,89 @@
+name: Price history to R2 (changes only) + check
+
+# Decision 21.12.2026 (Eduard: «Делай и четвёртое»): price history goes to Cloudflare R2 as
+# a monthly full copy + daily changes. For a week git stays the main copy; after every night
+# collection this workflow stores the new days in R2, rebuilds the last 7 days from R2 alone
+# and compares them row by row with git. Result: status/history-r2.md in the private repo.
+# Pilot first (rule 21.12.2026): niches from repository variable HIST_R2_NICHES, default "tea choco".
+# Nothing in git is changed or deleted here.
+
+on:
+  workflow_run:
+    workflows: ["Collect all niches"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      niches:
+        description: 'niche codes, space separated, or "all"; empty = HIST_R2_NICHES or "tea choco"'
+        default: ""
+      verify:
+        description: "how many last stored days to rebuild and compare"
+        default: "7"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: history-r2
+  cancel-in-progress: false
+
+env:
+  DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # otherwise its token overrides DATA_TOKEN for github.com
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Get history of the chosen niches (private)
+        env:
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+          NICHES_IN: ${{ github.event.inputs.niches }}
+          NICHES_VAR: ${{ vars.HIST_R2_NICHES }}
+        run: |
+          N="${NICHES_IN:-${NICHES_VAR:-tea choco}}"
+          echo "NICHES=$N" >> "$GITHUB_ENV"
+          U="https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git"
+          git clone -q --depth 1 --filter=blob:none --sparse "$U" data
+          if [ "$N" = "all" ]; then P="/history/ /status/"; else P="/status/"; for n in $N; do P="$P /history/$n/"; done; fi
+          git -C data sparse-checkout set --no-cone $P
+          echo "niches: $(echo $N | wc -w)"
+
+      - name: Store new days in R2 and check them (output stays private)
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          VERIFY: ${{ github.event.inputs.verify || '7' }}
+        run: |
+          set +e
+          python niche/history_r2.py --history data/history --niches "$NICHES" \
+            --out data/status/history-r2.md --verify "$VERIFY" > /dev/null
+          rc=$?
+          cp data/status/history-r2.md "data/status/history-r2-$(date -u +%F).md"
+          grep -E "^Итог" data/status/history-r2.md
+          echo "RC=$rc" >> "$GITHUB_ENV"
+
+      - name: Save the check result (private)
+        env:
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+        run: |
+          cd data
+          git config user.name "storewatch-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git"
+          git add status/history-r2.md "status/history-r2-$(date -u +%F).md"
+          git diff --cached --quiet && exit 0
+          git commit -q -m "History in R2: check $(date -u +%FT%H:%MZ)"
+          for i in $(seq 1 10); do git push -q origin HEAD && break; sleep $((RANDOM % 15 + 3)); git pull -q --rebase || { git rebase --abort 2>/dev/null; git pull -q --no-rebase --no-edit -X ours; }; done
+
+      - name: Fail loudly on a mismatch
+        run: |
+          [ "${RC:-1}" = "0" ] || { echo "history in R2 does not match git - see status/history-r2.md"; exit 1; }
