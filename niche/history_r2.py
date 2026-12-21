@@ -43,7 +43,12 @@ def r2(*args, capture=False):
 def stored(niche):
     """-> {day: (kind, size)} already in R2 for this niche"""
     out = {}
-    for line in r2("ls", f"hist/{niche}/", capture=True).splitlines():
+    res = subprocess.run(["bash", R2, "ls", f"hist/{niche}/"], capture_output=True, text=True)
+    err = "\n".join(l for l in res.stderr.splitlines() if not l.startswith("R2 http"))  # endpoint probe notes
+    if res.returncode != 0 and (res.stdout.strip() or err.strip()):
+        raise RuntimeError(f"r2 ls failed: {(err or res.stdout).strip()[-300:]}")
+    # aws s3 ls exits 1 with no output when nothing is stored under the prefix yet
+    for line in res.stdout.splitlines():
         parts = line.split()
         if len(parts) >= 4:
             m = KEY.search(parts[-1])
