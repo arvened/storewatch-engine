@@ -51,6 +51,14 @@ if [ -z "${NO_DB:-}" ] && [ -f db-out/storewatch.db.gz ]; then
 fi
 # 2) Reports, logs, usage.csv on main: retry; a failed rebase is aborted and merged instead.
 cd data
+# GitHub refuses files over 100 MB and then the whole push fails (20.12.2026: reports/sneakers/latest.json
+# 114 MB lost the day's history and usage). Compress big plain files; drop what is still too big.
+find . -path ./.git -prune -o -type f -size +90M ! -name '*.gz' -print | while IFS= read -r f; do
+  gzip -9 -f "$f" && echo "big file compressed: ${f}.gz ($(( $(stat -c %s "${f}.gz") / 1000000 )) MB)"
+done
+find . -path ./.git -prune -o -type f -size +95M -print | while IFS= read -r f; do
+  echo "too big for GitHub even compressed, not saved: $f"; rm -f "$f"
+done
 git add -A
 if ! git diff --cached --quiet; then
   git commit -q -m "Niche data $(date -u +%FT%H:%MZ)"
