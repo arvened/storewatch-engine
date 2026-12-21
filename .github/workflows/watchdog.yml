@@ -67,3 +67,15 @@ jobs:
             git commit -q -m "Watchdog $TODAY: status updated"
             git pull -q --rebase origin HEAD && git push -q origin HEAD || echo "push skipped"
           fi
+      - name: Open one issue per day if something is missing
+        if: steps.check.outputs.count != '0'
+        env:
+          GH_TOKEN: ${{ secrets.DATA_TOKEN }}
+          DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+          TODAY: ${{ steps.check.outputs.today }}
+        run: |
+          TITLE="Watchdog $TODAY: missing snapshots"
+          if gh api "repos/$DATA_REPO/issues?state=all&per_page=100" -q '.[].title' | grep -qxF "$TITLE"; then
+            echo "Issue already exists for today"; exit 0
+          fi
+          gh api -X POST "repos/$DATA_REPO/issues" -f title="$TITLE" -F body=@missing.txt -q '.html_url'
