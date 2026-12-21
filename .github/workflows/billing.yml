@@ -71,6 +71,15 @@ jobs:
         run: |
           python engine/billing/billing.py monocheck || true
           sleep 65    # monobank allows one request per minute
+      - name: Test email (manual runs)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          DATA_DIR: data
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+          BILLING_TEST_TO: ${{ vars.BILLING_TEST_TO }}
+          BILLING_FROM: ${{ vars.BILLING_FROM }}
+          BILLING_REPLY_TO: ${{ vars.BILLING_REPLY_TO }}
+        run: python engine/billing/billing.py mailtest || true
       - name: Orders, payments, renewals
         env:
           DATA_DIR: data

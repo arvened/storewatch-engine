@@ -15,7 +15,7 @@ Safety switches (GitHub repository variables, not secrets):
   BILLING_DRY=1         never call Brevo; the emails are saved to DATA_DIR/billing/outbox/ instead.
 Secrets: BREVO_API_KEY, MONO_TOKEN, INVOICE_NAME, INVOICE_ADDRESS, INVOICE_TAX_ID, INVOICE_BANK_SEPA, INVOICE_BANK_SWIFT.
 """
-import base64, calendar, glob, json, os, re, sys, time, traceback, urllib.request
+import base64, calendar, glob, json, os, re, sys, time, traceback, urllib.error, urllib.request
 from datetime import date, datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -117,8 +117,13 @@ def send(to, subject, text, attachments=(), kind="mail"):
     req = urllib.request.Request("https://api.brevo.com/v3/smtp/email", data=json.dumps(msg).encode(),
                                  headers={"api-key": env("BREVO_API_KEY"), "content-type": "application/json",
                                           "accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        r.read()
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            r.read()
+    except urllib.error.HTTPError as e:            # Brevo's reason goes to the private log only
+        body = e.read().decode("utf-8", "replace")[:500]
+        note(f"{kind}: Brevo refused, HTTP {e.code}: {body}")
+        raise RuntimeError(f"Brevo HTTP {e.code}") from None
     note(f"{kind}: sent ({'live' if is_live else 'test'})")
     return "sent" if is_live else "test"
 
@@ -464,6 +469,10 @@ def main(argv):
             renew()
         elif cmd == "cycle":
             intake(); payments(); renew()
+        elif cmd == "mailtest":
+            r = send(env("BILLING_TEST_TO") or "nobody@example.invalid", "EU Price Index: test email",
+                     "Test email from the billing robot. Nothing to do.", kind="mailtest")
+            print(f"mailtest: {r}")
         elif cmd == "monocheck":
             monocheck()
         elif cmd == "reports":
