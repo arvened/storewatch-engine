@@ -2,9 +2,9 @@ name: Watchdog (daily snapshots)
 
 # Hourly from 12:00 to 20:00 UTC (the collection run takes most of the day). For each enabled niche
 # it checks that a fresh snapshot exists in the PRIVATE data repo (niche/watchdog.sh). If something is
-# missing, it opens ONE issue per day in the data repo listing the niche ids only (no store names,
-# prices or products). It never changes data or code. If the check itself fails, the failed run
-# e-mails the repo owner by default.
+# missing, it writes status/watchdog.md in the data repo (niche ids only: no store names, prices or
+# products) and commits it only when the list changes. It never changes data or code. If the check
+# itself fails, the failed run e-mails the repo owner by default.
 on:
   schedule:
     - cron: "17 12-20 * * *"
@@ -29,6 +29,7 @@ jobs:
           sparse-checkout: |
             niches.json
             history
+            status
           sparse-checkout-cone-mode: false
       - name: Find missing snapshots
         id: check
@@ -39,15 +40,30 @@ jobs:
           echo "count=$N" >> "$GITHUB_OUTPUT"
           echo "today=$TODAY" >> "$GITHUB_OUTPUT"
           echo "Missing: $N"
-      - name: Open one issue per day if something is missing
-        if: steps.check.outputs.count != '0'
+      - name: Write status/watchdog.md in the data repo (commit only if changed)
+        working-directory: data
         env:
-          GH_TOKEN: ${{ secrets.DATA_TOKEN }}
-          DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
           TODAY: ${{ steps.check.outputs.today }}
         run: |
-          TITLE="Watchdog $TODAY: missing snapshots"
-          if gh api "repos/$DATA_REPO/issues?state=all&per_page=100" -q '.[].title' | grep -qxF "$TITLE"; then
-            echo "Issue already exists for today"; exit 0
+          {
+            echo "# Watchdog"
+            echo ""
+            echo "Checked (UTC): $(date -u '+%F %H:%M')"
+            echo ""
+            if [ "${{ steps.check.outputs.count }}" = "0" ]; then
+              echo "All enabled niches have a fresh snapshot."
+            else
+              echo "Missing or stale snapshots:"
+              echo ""
+              sed 's/^/- /' ../missing.txt
+            fi
+          } > status/watchdog.md
+          git config user.name "Claude"
+          git config user.email "claude@users.noreply.github.com"
+          git add status/watchdog.md
+          if git diff --cached --quiet; then
+            echo "No change"
+          else
+            git commit -q -m "Watchdog $TODAY: status updated"
+            git pull -q --rebase origin HEAD && git push -q origin HEAD || echo "push skipped"
           fi
-          gh api -X POST "repos/$DATA_REPO/issues" -f title="$TITLE" -F body=@missing.txt -q '.html_url'
