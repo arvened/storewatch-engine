@@ -4,6 +4,8 @@ name: Price history to R2 (changes only) + check
 # a monthly full copy + daily changes. For a week git stays the main copy; after every night
 # collection this workflow stores the new days in R2, rebuilds the last 7 days from R2 alone
 # and compares them row by row with git. Result: status/history-r2.md in the private repo.
+# Manifest (Eduard's plan 21.12.2026): hist/<niche>/manifest.json in R2 lists every stored day
+# with rows and a checksum; a combined copy is status/history-r2-manifest.json.
 # Pilot first (rule 21.12.2026): niches from repository variable HIST_R2_NICHES, default "tea choco".
 # Nothing in git is changed or deleted here.
 
@@ -65,7 +67,8 @@ jobs:
         run: |
           set +e
           python niche/history_r2.py --history data/history --niches "$NICHES" \
-            --out data/status/history-r2.md --verify "$VERIFY" > /dev/null
+            --out data/status/history-r2.md --verify "$VERIFY" \
+            --manifest-out data/status/history-r2-manifest.json > /dev/null
           rc=$?
           cp data/status/history-r2.md "data/status/history-r2-$(date -u +%F).md"
           grep -E "^Итог" data/status/history-r2.md
@@ -79,7 +82,7 @@ jobs:
           git config user.name "storewatch-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote set-url origin "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git"
-          git add status/history-r2.md "status/history-r2-$(date -u +%F).md"
+          git add status/history-r2.md "status/history-r2-$(date -u +%F).md" status/history-r2-manifest.json
           git diff --cached --quiet && exit 0
           git commit -q -m "History in R2: check $(date -u +%FT%H:%MZ)"
           for i in $(seq 1 10); do git push -q origin HEAD && break; sleep $((RANDOM % 15 + 3)); git pull -q --rebase || { git rebase --abort 2>/dev/null; git pull -q --no-rebase --no-edit -X ours; }; done

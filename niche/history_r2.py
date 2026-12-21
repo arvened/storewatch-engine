@@ -18,6 +18,9 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import gzip
+import hashlib
+import json
 import os
 import re
 import subprocess
@@ -57,6 +60,30 @@ def stored(niche):
     return out
 
 
+def content_sha(path):
+    """sha256 of the unpacked file: the same text gives the same sum, whatever gzip wrote"""
+    h = hashlib.sha256()
+    with gzip.open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def count_rows(path):
+    with gzip.open(path, "rb") as f:
+        return max(0, sum(1 for _ in f) - 1)
+
+
+def load_manifest(niche, tmp):
+    """hist/<niche>/manifest.json: one entry per stored day (kind, bytes, sha256, rows)"""
+    local = os.path.join(tmp, f"{niche}-manifest.json")
+    res = subprocess.run(["bash", R2, "get", f"hist/{niche}/manifest.json", local], capture_output=True, text=True)
+    if res.returncode != 0 or not os.path.exists(local):
+        return {"niche": niche, "days": {}}
+    with open(local, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def git_days(folder):
     return sorted(m.group(1) for f in os.listdir(folder) if (m := DAY.match(f)))
 
@@ -70,9 +97,11 @@ def plan_kind(day, prev_git, prev_stored):
     return "delta"
 
 
-def sync_niche(niche, folder, verify, dry, total, tmp):
+def sync_niche(niche, folder, verify, dry, total, tmp, manifests):
     days = git_days(folder)
     have = stored(niche)
+    man = {"niche": niche, "days": {}} if dry else load_manifest(niche, tmp)
+    mdays = man["days"]
     new, notes = 0, []
     last_stored = None
     for i, day in enumerate(days):
@@ -101,11 +130,22 @@ def sync_niche(niche, folder, verify, dry, total, tmp):
             break
         if not dry:
             r2("put", out, f"hist/{niche}/{kind}/{day}.csv.gz")
+        mdays[day] = dict(kind=kind, bytes=size, sha256=content_sha(out), rows=count_rows(src),
+                          stored_at=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"))
         have[day] = (kind, size)
         total[0] += size
         last_stored = day
         new += 1
     # rebuild from R2 alone and compare with git, walking each month chain once
+    # days stored before the manifest existed: describe them once
+    for d, (kind, size) in sorted(have.items()):
+        if d not in mdays and not dry:
+            local = os.path.join(tmp, f"{niche}-{d}.m.csv.gz")
+            r2("get", f"hist/{niche}/{kind}/{d}.csv.gz", local)
+            src = os.path.join(folder, f"{d}.csv.gz")
+            mdays[d] = dict(kind=kind, bytes=size, sha256=content_sha(local),
+                            rows=count_rows(src) if os.path.exists(src) else None, stored_at=None)
+            os.remove(local)
     checked, bad = 0, []
     window = [d for d in days if d in have][-verify:] if verify else []
     if window and not dry:
@@ -115,6 +155,8 @@ def sync_niche(niche, folder, verify, dry, total, tmp):
         for d in chain_days[start:]:
             local = os.path.join(tmp, f"{niche}-{d}.r2.csv.gz")
             r2("get", f"hist/{niche}/{have[d][0]}/{d}.csv.gz", local)
+            if mdays.get(d, {}).get("sha256") not in (None, content_sha(local)):
+                bad.append(f"{d} (sum differs from manifest)")
             try:
                 if have[d][0] == "base":
                     header, rows, times = hd.read(local)
@@ -128,6 +170,15 @@ def sync_niche(niche, folder, verify, dry, total, tmp):
             except (hd.ColumnsChanged, hd.SameShopTwice, SystemExit) as exc:
                 bad.append(f"{d} ({exc})")
             os.remove(local)
+    missing_days = [d for d in days if d not in mdays]
+    if not dry:
+        mpath = os.path.join(tmp, f"{niche}-manifest.json")
+        with open(mpath, "w", encoding="utf-8") as f:
+            json.dump(man, f, ensure_ascii=False, indent=1, sort_keys=True)
+        r2("put", mpath, f"hist/{niche}/manifest.json")
+    manifests[niche] = man
+    if missing_days:
+        notes.append(f"нет в R2: {', '.join(missing_days[:5])}{' …' if len(missing_days) > 5 else ''}")
     size_r2 = sum(s for _, s in have.values())
     return dict(niche=niche, git=len(days), r2=len(have), new=new, checked=checked, bad=bad,
                 bases=sum(1 for k, _ in have.values() if k == "base"), r2_bytes=size_r2,
@@ -142,11 +193,12 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--verify", type=int, default=7, help="check the last N stored days (0 = none)")
     ap.add_argument("--dry", action="store_true", help="plan only, no R2 calls")
+    ap.add_argument("--manifest-out", default="", help="combined manifest copy (json) for the private repo")
     a = ap.parse_args(argv)
     names = (sorted(n for n in os.listdir(a.history) if os.path.isdir(os.path.join(a.history, n)))
              if a.niches.strip() == "all" else a.niches.split())
     total = [0 if a.dry else int(r2("total", capture=True).strip() or 0)]
-    res = []
+    res, manifests = [], {}
     with tempfile.TemporaryDirectory() as tmp:
         for n in names:
             folder = os.path.join(a.history, n)
@@ -154,7 +206,7 @@ def main(argv=None):
                 res.append(dict(niche=n, error="no history folder"))
                 continue
             try:
-                res.append(sync_niche(n, folder, a.verify, a.dry, total, tmp))
+                res.append(sync_niche(n, folder, a.verify, a.dry, total, tmp, manifests))
             except Exception as exc:  # one niche must not stop the others
                 res.append(dict(niche=n, error=f"{type(exc).__name__}: {str(exc)[:200]}"))
     today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -177,6 +229,15 @@ def main(argv=None):
             lines.append(f"|  | {note} |  |  |  |  |  |  |  |  |")
     lines += ["", f"Итог: {'ВСЁ СОВПАЛО' if clean else 'ЕСТЬ РАСХОЖДЕНИЯ ИЛИ ОШИБКИ'}. "
               f"R2 всего: {total[0] / 1e9:.2f} ГБ из 10 (порог 8)."]
+    if a.manifest_out:
+        os.makedirs(os.path.dirname(a.manifest_out) or ".", exist_ok=True)
+        old = {}
+        if os.path.exists(a.manifest_out):
+            with open(a.manifest_out, encoding="utf-8") as f:
+                old = json.load(f)
+        old.update(manifests)
+        with open(a.manifest_out, "w", encoding="utf-8") as f:
+            json.dump(old, f, ensure_ascii=False, indent=1, sort_keys=True)
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     with open(a.out, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
