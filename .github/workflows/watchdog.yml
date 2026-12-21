@@ -47,7 +47,7 @@ jobs:
           TODAY: ${{ steps.check.outputs.today }}
         run: |
           TITLE="Watchdog $TODAY: missing snapshots"
-          if gh issue list -R "$DATA_REPO" --state all --search "\"$TITLE\" in:title" --json title -q '.[].title' | grep -qxF "$TITLE"; then
+          if gh api "repos/$DATA_REPO/issues?state=all&per_page=100" -q '.[].title' | grep -qxF "$TITLE"; then
             echo "Issue already exists for today"; exit 0
           fi
-          gh issue create -R "$DATA_REPO" --title "$TITLE" --body-file missing.txt
+          gh api -X POST "repos/$DATA_REPO/issues" -f title="$TITLE" -F body=@missing.txt -q '.html_url'
