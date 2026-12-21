@@ -75,3 +75,9 @@ def test_main_writes_section_and_output(tmp_path, monkeypatch):
     text = out.read_text(encoding="utf-8")
     assert text.startswith("# summary") and "## Архив" in text and "choco" in text
     assert gh.read_text() == "gaps=1\n"
+
+
+def test_only_limits_the_check(tmp_path):
+    reg = {"niches": [{"id": "a"}, {"id": "b"}]}
+    n, gaps = ac.check(reg, {}, {}, str(tmp_path), T, only={"b"})
+    assert n == 1 and [g[0] for g in gaps] == ["b"]

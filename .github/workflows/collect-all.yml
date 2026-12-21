@@ -29,6 +29,9 @@ on:
       auto:
         description: "1 = started by the clock: skip niches already collected today"
         default: ""
+      retry:
+        description: "1 = automatic one-time retry of niches that were not saved (started by the summary)"
+        default: ""
 
 permissions:
   contents: read
@@ -54,14 +57,19 @@ jobs:
           repository: ${{ env.DATA_REPO }}
           token: ${{ secrets.DATA_TOKEN }}
           path: data
-          sparse-checkout: niches.json
+          sparse-checkout: |
+            niches.json
+            status/retry.csv
           sparse-checkout-cone-mode: false
       - id: plan
         env:
           ONLY: ${{ github.event.inputs.only }}
           MODE: ${{ github.event.inputs.mode }}
+          RETRY: ${{ github.event.inputs.retry }}
         run: |
           ONLY=$(printf '%s' "$ONLY" | tr '[:upper:]' '[:lower:]')
+          # automatic retry (decision 21.12.2026): the niches come from the private status/retry.csv
+          if [ "$RETRY" = "1" ]; then ONLY=$(grep "^$(date -u +%F)," data/status/retry.csv 2>/dev/null | tail -1 | cut -d, -f2); [ -n "$ONLY" ] || ONLY="-none-"; for c in $ONLY; do echo "::add-mask::$c"; done; fi
           # Quiet niches (decision 20.12.2026): "every": N in the registry = collect once in N days.
           # The day number (UTC) plus the niche's position spreads them over the days.
           # A manual run with "only", or mode=check, ignores "every".
@@ -147,6 +155,9 @@ jobs:
             echo "RUN_LIMIT_MIN=$(( M > 40 ? M - 25 : 15 ))"
             [ "$(get .gtin)" = "true" ] && echo "GTIN_COMPARE=1"
             [ "$(get .recall)" = "true" ] && echo "RECALL=1"
+            # pilot niches (rule 21.12.2026): a new engine feature is switched on here first, behind
+            # [ "${PILOT:-}" = "1" ], and goes to all niches only after the archive check is clean
+            [ "$(get .pilot)" = "true" ] && echo "PILOT=1"
           } >> "$GITHUB_ENV"
           if [ -n "$F" ] && [ -s "data/$F" ]; then cp "data/$F" "$RUNNER_TEMP/stores.txt"
           elif [ -n "$SEC" ] && [ -n "${!SEC:-}" ]; then printf '%s\n' "${!SEC}" > "$RUNNER_TEMP/stores.txt"
@@ -266,6 +277,9 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write              # start the automatic retry run (decision 21.12.2026)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -319,16 +333,34 @@ jobs:
           printf '\n## Storage\n- %s\n' "$L" >> data/status/latest.md; echo "$L"
       - name: Archive control - every niche saved today? (main law 20.12.2026)
         id: archive
-        if: github.event.inputs.mode != 'check' && github.event.inputs.only == ''
+        if: github.event.inputs.mode != 'check'
         continue-on-error: true
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          ONLY: ${{ github.event.inputs.only }}
+          RETRY: ${{ github.event.inputs.retry }}
         run: |
+          if [ "$RETRY" = "1" ]; then ONLY=$(grep "^$(date -u +%F)," data/status/retry.csv 2>/dev/null | tail -1 | cut -d, -f2); fi
+          for c in $ONLY; do echo "::add-mask::$c"; done
+          echo "ONLY=$ONLY" >> "$GITHUB_ENV"
+          # schedule-aware: a niche on "every": N counts as a gap only when it was due (decision 21.12.2026)
           python niche/archive_check.py --registry data/niches.json --usage data/usage.csv \
             --saved data/status/saved.csv --history data/history --out data/status/latest.md \
-            ${R2_ACCESS_KEY_ID:+--expect-r2} --telegram
+            ${R2_ACCESS_KEY_ID:+--expect-r2} --only "$ONLY" --list-file "$RUNNER_TEMP/gap_niches.txt"
+      - name: Automatic retry, once a day, of the niches that were not saved (decision 21.12.2026)
+        id: retry
+        if: steps.archive.outputs.gaps != '0' && steps.archive.outputs.gaps != '' && github.event.inputs.retry != '1' && github.event.inputs.only == '' && github.event.inputs.mode != 'check'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NICHES=$(cat "$RUNNER_TEMP/gap_niches.txt")   # read from a file: niche codes stay out of the public log
+          D=$(date -u +%F); mkdir -p data/status
+          if grep -q "^$D," data/status/retry.csv 2>/dev/null; then echo "retry already started today"; exit 0; fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/collect-all.yml/dispatches" \
+            -f ref="$GITHUB_REF_NAME" -f "inputs[retry]=1" \
+            && echo "$D,$NICHES" >> data/status/retry.csv \
+            && echo "started=1" >> "$GITHUB_OUTPUT" \
+            && printf -- '- Автоповтор запущен для: %s. Сообщение Эдуарду — только если и повтор не поможет.\n' "$NICHES" >> data/status/latest.md
       - name: Keep a dated copy
         run: cp data/status/latest.md "data/status/$(date -u +%F).md"
       - name: Save summary
@@ -336,8 +368,22 @@ jobs:
           DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
           NO_DB: "1"
         run: bash niche/save.sh
-      - name: Fail the run on archive gaps (details in status/latest.md, section "Архив")
-        if: steps.archive.conclusion != 'skipped' && steps.archive.outputs.gaps != '0'
+      - name: Tell Eduard (Telegram) only when the retry did not help or could not start
+        if: steps.archive.conclusion != 'skipped' && steps.archive.outputs.gaps != '0' && steps.retry.outputs.started != '1'
+        continue-on-error: true
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
         run: |
-          echo "::error::Archive gaps in ${{ steps.archive.outputs.gaps }} niche(s): a collected day was not saved. See status/latest.md in the private repository."
+          python niche/archive_check.py --registry data/niches.json --usage data/usage.csv \
+            --saved data/status/saved.csv --history data/history --out "$RUNNER_TEMP/again.md" \
+            ${R2_ACCESS_KEY_ID:+--expect-r2} --only "$ONLY" --telegram
+      - name: Fail the run on archive gaps that the retry did not fix (details in status/latest.md, "Архив")
+        if: steps.archive.conclusion != 'skipped' && steps.archive.outputs.gaps != '0' && steps.retry.outputs.started != '1'
+        run: |
+          echo "::error::Archive gaps in ${{ steps.archive.outputs.gaps }} niche(s): a day was not saved. See status/latest.md (section Архив) in the private repository."
           exit 1
+      - name: Note the retry (not an error yet)
+        if: steps.retry.outputs.started == '1'
+        run: echo "::warning::${{ steps.archive.outputs.gaps }} niche(s) not saved, automatic retry started (list in the private status/retry.csv)"

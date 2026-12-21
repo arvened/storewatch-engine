@@ -53,14 +53,17 @@ def history_ok(folder, day):
     return False
 
 
-def check(registry, usage, saved, history_dir, today, expect_r2=False):
-    """Returns (number of niches checked, list of (niche, problem))."""
+def check(registry, usage, saved, history_dir, today, expect_r2=False, only=None):
+    """Returns (number of niches checked, list of (niche, problem)).
+    only: check just these niche codes (the automatic retry run)."""
     t = today.isoformat()
     gaps, checked = [], 0
     for e in registry.get("niches", []):
         if not e.get("on", True):
             continue
         n = e["id"]
+        if only and n not in only:
+            continue
         checked += 1
         every = max(1, int(e.get("every", 1) or 1))
         days = usage.get(n, set())
@@ -87,27 +90,35 @@ def main(argv=None):
     ap.add_argument("--out", required=True, help="summary file; a section is appended")
     ap.add_argument("--today", default="")
     ap.add_argument("--expect-r2", action="store_true")
-    ap.add_argument("--telegram", action="store_true")
+    ap.add_argument("--telegram", action="store_true", help="send a Telegram message when there are gaps")
+    ap.add_argument("--only", default="", help="space separated niche codes (retry run)")
+    ap.add_argument("--retry-note", default="", help="line added to the section, e.g. that a retry was started")
+    ap.add_argument("--list-file", default="", help="write the gap niche codes here (never to the public log)")
     a = ap.parse_args(argv)
     with open(a.registry, encoding="utf-8") as f:
         registry = json.load(f)
     today = dt.date.fromisoformat(a.today) if a.today else dt.datetime.now(dt.timezone.utc).date()
-    checked, gaps = check(registry, load_usage(a.usage), load_saved(a.saved), a.history, today, a.expect_r2)
+    only = set(a.only.split()) or None
+    checked, gaps = check(registry, load_usage(a.usage), load_saved(a.saved), a.history, today, a.expect_r2, only)
     niches = sorted({n for n, _ in gaps})
     lines = ["", "## Архив (основной закон: каждый день проверяем, что сохранено)"]
     if gaps:
         lines.append(f"🔴 Пропуски: {len(niches)} ниш из {checked}.")
         lines += [f"- {n}: {p}" for n, p in gaps]
+        if a.retry_note:
+            lines.append(a.retry_note)
     else:
         lines.append(f"✅ Все {checked} ниш: день в архиве, база и копия на месте.")
     with open(a.out, "a", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     print(f"archive: {checked} niches checked, {len(niches)} with gaps")
-    for n, p in gaps:
-        print(f"ARCHIVE GAP {n}: {p}")  # niche codes only, no store names
+    # the public log shows counts only (niche codes stay in the private summary, as in run.sh)
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
             f.write(f"gaps={len(niches)}\n")
+    if a.list_file:
+        with open(a.list_file, "w", encoding="utf-8") as f:
+            f.write(" ".join(niches))
     tok, chat = os.environ.get("TELEGRAM_BOT_TOKEN", ""), os.environ.get("TELEGRAM_CHAT_ID", "")
     if a.telegram and tok and chat and gaps:
         text = f"АРХИВ {today:%d.%m}: пропуски в {len(niches)} нишах: " + ", ".join(niches)
