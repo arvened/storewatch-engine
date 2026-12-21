@@ -197,6 +197,7 @@ jobs:
           DATA_DIR: data
           DB_DIR: db-out
           AUTO_RUN: ${{ github.event.inputs.auto }}
+          RETRY: ${{ github.event.inputs.retry }}
           EBAY_CLIENT_ID: ${{ secrets.EBAY_CLIENT_ID }}
           EBAY_CLIENT_SECRET: ${{ secrets.EBAY_CLIENT_SECRET }}
         run: |

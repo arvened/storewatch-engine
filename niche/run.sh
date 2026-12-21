@@ -29,6 +29,12 @@ if { [ "${GITHUB_EVENT_NAME:-}" = "schedule" ] || [ "${AUTO_RUN:-}" = "1" ]; } &
   echo "already collected today - backup run skipped"
   exit 0
 fi
+# Automatic retry (RETRY=1): a niche whose day is already in the archive is not collected again,
+# so a retry never overwrites a saved day (21.12.2026: a retry re-collected 48 saved niches).
+if [ "${RETRY:-}" = "1" ] && [ -s "$DATA_DIR/history/$NICHE/$DAY.csv.gz" ]; then
+  echo "already saved today - retry skipped"
+  exit 0
+fi
 WORK=$(mktemp -d)
 STORES="$WORK/stores.txt"
 printf '%s\n' "$NICHE_STORES" > "$STORES"
