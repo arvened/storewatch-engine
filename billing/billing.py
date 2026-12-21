@@ -365,8 +365,30 @@ def status_file():
 
 
 # ---------- weekly reports ----------
+def brand_niches(brand):
+    """Niche ids that carry the brand, from the daily brand lookup index (pages/brands/index.json). None = unknown."""
+    p = os.path.join(DATA, "pages", "brands", "index.json")
+    if not os.path.exists(p):
+        return None
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    from brand_index import NICHE_LABEL
+    from brandmatch import norm_brand
+    with open(p, encoding="utf-8") as f:
+        idx = json.load(f).get("brands", [])
+    want = norm_brand(brand)
+    labels = {b["niche"] for b in idx if norm_brand(b.get("brand", "")) == want}
+    if not labels:
+        return None
+    with open(os.path.join(DATA, "niches.json"), encoding="utf-8") as f:
+        reg = json.load(f)["niches"]
+    return {n["id"] for n in reg if NICHE_LABEL.get(n.get("niche"), str(n.get("niche", "")).title()) in labels}
+
+
 def brand_pairs(pairs, brand):
-    """Quick SQL look in each niche database: keep the ones that mention the brand in vendor or title."""
+    """Databases to open for one brand: the brand's niches from the brand index; otherwise a quick SQL look."""
+    ids = brand_niches(brand)
+    if ids:
+        return [pr for pr in pairs if pr.rsplit(":", 1)[1] in ids]
     import sqlite3
     words = [w for w in re.findall(r"[a-z0-9]+", brand.lower()) if len(w) >= 3] or [brand.lower()]
     like = "%" + "%".join(words) + "%"

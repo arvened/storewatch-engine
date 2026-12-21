@@ -38,6 +38,7 @@ jobs:
           sparse-checkout: |
             billing
             niches.json
+            pages/brands/index.json
           sparse-checkout-cone-mode: false
       - name: Anyone to report to?
         id: who
