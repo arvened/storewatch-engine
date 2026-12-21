@@ -1,0 +1,90 @@
+name: Billing (weekly brand reports)
+# Every Monday: the weekly report for each paying client's brands, by email (billing/billing.py reports).
+# Manual run with "test_brand" = one test report to BILLING_TEST_TO, no client needed.
+# Same secrets and variables as billing.yml. Shop names are in the email and the private repo only, never in this log.
+
+on:
+  schedule:
+    - cron: "41 5 * * 1"        # Monday 07:41 Kyiv, after the nightly collection
+  workflow_dispatch:
+    inputs:
+      test_brand:
+        description: "Brand name for one test report (empty = real clients)"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: billing
+  cancel-in-progress: false
+
+env:
+  DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+
+jobs:
+  reports:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: engine
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+          sparse-checkout: |
+            billing
+            niches.json
+          sparse-checkout-cone-mode: false
+      - name: Anyone to report to?
+        id: who
+        env:
+          TEST_BRAND: ${{ inputs.test_brand }}
+        run: |
+          n=$(python3 -c "import json,os;p='data/billing/clients.json';print(sum(c.get('status')=='active' for c in json.load(open(p))) if os.path.exists(p) else 0)")
+          if [ "$n" -gt 0 ] || [ -n "$TEST_BRAND" ]; then echo "go=true" >> "$GITHUB_OUTPUT"; else echo "reports: no active clients"; fi
+      - name: Get databases
+        if: steps.who.outputs.go == 'true'
+        working-directory: data
+        run: |
+          set -e
+          mkdir -p /tmp/db
+          for n in $(git ls-remote --heads origin | grep 'refs/heads/db-' | sed 's#.*refs/heads/db-##' | grep -vE '^(eu-adult|clients|green|pl-toys|coffee)'); do
+            git fetch -q --depth 1 origin "db-$n:refs/remotes/origin/db-$n"
+            files=$(git ls-tree --name-only "origin/db-$n" | grep '^storewatch.db.gz' | sort)
+            [ -n "$files" ] || continue
+            for f in $files; do git show "origin/db-$n:$f"; done | gunzip > "/tmp/db/$n.db"
+          done
+          echo "databases: $(ls /tmp/db | wc -l)"
+      - name: ECB rates
+        if: steps.who.outputs.go == 'true'
+        run: |
+          python3 - <<'PY' >> "$GITHUB_ENV" || echo "::warning::no ECB rates, non-euro countries left out"
+          import json, re, urllib.request
+          x = urllib.request.urlopen("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml", timeout=30).read().decode()
+          r = {c: float(v) for c, v in re.findall(r"currency='(\w+)' rate='([\d.]+)'", x)}
+          print("RATES=" + json.dumps({k: r[k] for k in ("PLN", "CZK", "SEK", "DKK", "HUF", "RON") if k in r}))
+          PY
+      - name: Reports
+        if: steps.who.outputs.go == 'true'
+        env:
+          DATA_DIR: data
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+          BILLING_LIVE: ${{ vars.BILLING_LIVE }}
+          BILLING_TEST_TO: ${{ vars.BILLING_TEST_TO }}
+          BILLING_REPORT_TEST: ${{ inputs.test_brand }}
+        run: python3 engine/billing/billing.py reports /tmp/db
+      - name: Save (private repo)
+        if: always() && steps.who.outputs.go == 'true'
+        working-directory: data
+        run: |
+          git config user.name "eupriceindex-bot"
+          git config user.email "eupriceindex-bot@users.noreply.github.com"
+          git add -A billing 2>/dev/null || true
+          git diff --cached --quiet && exit 0
+          git commit -q -m "billing reports $(date -u +%F)"
+          for i in 1 2 3; do git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0; sleep 10; done
+          exit 1

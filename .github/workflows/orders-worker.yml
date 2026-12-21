@@ -1,0 +1,45 @@
+name: Order form worker (Cloudflare deploy)
+# Deploys cloudflare-orders/ (order form + terms). Manual run only: nothing goes public until Eduard says so.
+# Secrets used: CLOUDFLARE_API_TOKEN; ORDERS_WRITE_TOKEN (GitHub fine-grained token, Contents: Read and write,
+# ONLY storewatch-data; if not set, DATA_TOKEN is used); INVOICE_NAME + INVOICE_ADDRESS (seller line on the terms page).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Secrets present?
+        id: check
+        env:
+          A: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          B: ${{ secrets.ORDERS_WRITE_TOKEN || secrets.DATA_TOKEN }}
+        run: |
+          if [ -n "$A" ] && [ -n "$B" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::CLOUDFLARE_API_TOKEN or ORDERS_WRITE_TOKEN not set - nothing to do."; fi
+      - if: steps.check.outputs.ok == 'true'
+        uses: actions/checkout@v4
+      - if: steps.check.outputs.ok == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Deploy worker and set its secrets
+        if: steps.check.outputs.ok == 'true'
+        working-directory: cloudflare-orders
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRITE_TOKEN: ${{ secrets.ORDERS_WRITE_TOKEN || secrets.DATA_TOKEN }}
+          PROVIDER: ${{ secrets.INVOICE_NAME }}, ${{ secrets.INVOICE_ADDRESS }}
+          ACC: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -e
+          [ -n "$ACC" ] && export CLOUDFLARE_ACCOUNT_ID="$ACC"
+          npx --yes wrangler@4 deploy
+          printf '%s' "$WRITE_TOKEN" | npx --yes wrangler@4 secret put GITHUB_TOKEN
+          printf '%s' "$PROVIDER" | npx --yes wrangler@4 secret put PROVIDER
+          echo "deployed"
