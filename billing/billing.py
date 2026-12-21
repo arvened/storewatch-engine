@@ -365,6 +365,25 @@ def status_file():
 
 
 # ---------- weekly reports ----------
+def brand_pairs(pairs, brand):
+    """Quick SQL look in each niche database: keep the ones that mention the brand in vendor or title."""
+    import sqlite3
+    words = [w for w in re.findall(r"[a-z0-9]+", brand.lower()) if len(w) >= 3] or [brand.lower()]
+    like = "%" + "%".join(words) + "%"
+    out = []
+    for pr in pairs:
+        db = pr.rsplit(":", 1)[0]
+        try:
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+            hit = con.execute("select 1 from variants where lower(vendor) like ? or lower(product_title) like ? limit 1",
+                              (like, like)).fetchone()
+            con.close()
+        except Exception:
+            hit = True                               # unknown layout: keep it, the full loader decides
+        if hit:
+            out.append(pr)
+    return out
+
 def reports(db_dir):
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
     import brand_report
@@ -387,7 +406,8 @@ def reports(db_dir):
             folder = os.path.join(B, "reports", c["id"], slug)
             prev = sorted(glob.glob(os.path.join(folder, "*", "offers.csv")))
             out = os.path.join(folder, TODAY.isoformat())
-            page, table, summ = brand_report.build(brand, pairs, prev[-1] if prev else None, set(c.get("countries") or []) or None)
+            mine = brand_pairs(pairs, brand)            # only databases where the brand appears at all
+            page, table, summ = brand_report.build(brand, mine, prev[-1] if prev else None, set(c.get("countries") or []) or None)
             os.makedirs(out, exist_ok=True)
             open(os.path.join(out, "report.html"), "w", encoding="utf-8").write(page)
             open(os.path.join(out, "offers.csv"), "w", encoding="utf-8", newline="").write(table)
