@@ -44,6 +44,33 @@ jobs:
         run: |
           pip install -q "fpdf2>=2.7,<3"
           [ -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ] || { sudo apt-get -qq update && sudo apt-get -qq install -y fonts-dejavu-core >/dev/null; }
+      - name: Settings present? (names only, never values)
+        env:
+          INVOICE_NAME: ${{ secrets.INVOICE_NAME }}
+          INVOICE_ADDRESS: ${{ secrets.INVOICE_ADDRESS }}
+          INVOICE_TAX_ID: ${{ secrets.INVOICE_TAX_ID }}
+          INVOICE_BANK_SEPA: ${{ secrets.INVOICE_BANK_SEPA }}
+          INVOICE_BANK_SWIFT: ${{ secrets.INVOICE_BANK_SWIFT }}
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+          MONO_TOKEN: ${{ secrets.MONO_TOKEN }}
+          BILLING_TEST_TO: ${{ vars.BILLING_TEST_TO }}
+          BILLING_LIVE: ${{ vars.BILLING_LIVE }}
+        run: |
+          ok=""; miss=""
+          for n in INVOICE_NAME INVOICE_ADDRESS INVOICE_TAX_ID INVOICE_BANK_SEPA INVOICE_BANK_SWIFT BREVO_API_KEY MONO_TOKEN BILLING_TEST_TO; do
+            if [ -n "${!n}" ]; then ok="$ok $n"; else miss="$miss $n"; fi
+          done
+          echo "present:$ok"
+          echo "missing:${miss:- none}"
+          [ "$BILLING_LIVE" = "yes" ] && echo "mode: LIVE" || echo "mode: TEST (emails only to BILLING_TEST_TO)"
+      - name: Bank check (read only, manual runs)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          DATA_DIR: data
+          MONO_TOKEN: ${{ secrets.MONO_TOKEN }}
+        run: |
+          python engine/billing/billing.py monocheck || true
+          sleep 65    # monobank allows one request per minute
       - name: Orders, payments, renewals
         env:
           DATA_DIR: data

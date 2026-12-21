@@ -43,8 +43,10 @@ jobs:
         id: who
         env:
           TEST_BRAND: ${{ inputs.test_brand }}
+          BILLING_LIVE: ${{ vars.BILLING_LIVE }}
         run: |
-          n=$(python3 -c "import json,os;p='data/billing/clients.json';print(sum(c.get('status')=='active' for c in json.load(open(p))) if os.path.exists(p) else 0)")
+          f=data/billing/clients-test.json; [ "$BILLING_LIVE" = "yes" ] && f=data/billing/clients.json
+          n=$(python3 -c "import json,os,sys;p=sys.argv[1];print(sum(c.get('status')=='active' for c in json.load(open(p))) if os.path.exists(p) else 0)" "$f")
           if [ "$n" -gt 0 ] || [ -n "$TEST_BRAND" ]; then echo "go=true" >> "$GITHUB_OUTPUT"; else echo "reports: no active clients"; fi
       - name: Get databases
         if: steps.who.outputs.go == 'true'

@@ -50,8 +50,19 @@ TODAY = date.fromisoformat(env("BILLING_TODAY")) if env("BILLING_TODAY") else da
 
 
 # ---------- storage ----------
+def live():
+    return env("BILLING_LIVE").lower() == "yes"
+
+
+def fname(name):
+    """Test mode works on clients-test.json / state-test.json, so tests never touch real clients or numbers."""
+    if live() or name not in ("clients.json", "state.json"):
+        return name
+    return name.replace(".json", "-test.json")
+
+
 def load(name, default):
-    p = os.path.join(B, name)
+    p = os.path.join(B, fname(name))
     if not os.path.exists(p):
         return default
     with open(p, encoding="utf-8") as f:
@@ -60,7 +71,7 @@ def load(name, default):
 
 def save(name, obj):
     os.makedirs(B, exist_ok=True)
-    p = os.path.join(B, name)
+    p = os.path.join(B, fname(name))
     with open(p + ".tmp", "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=1)
     os.replace(p + ".tmp", p)
@@ -81,9 +92,9 @@ def note(line):
 # ---------- email ----------
 def send(to, subject, text, attachments=(), kind="mail"):
     """attachments: [(filename, bytes)]. Returns 'sent' | 'test' | 'dry' | 'skipped'."""
-    live = env("BILLING_LIVE").lower() == "yes"
+    is_live = live()
     test_to = env("BILLING_TEST_TO")
-    if not live:
+    if not is_live:
         if not test_to:
             note(f"{kind}: not sent (test mode and no BILLING_TEST_TO)")
             return "skipped"
@@ -91,7 +102,7 @@ def send(to, subject, text, attachments=(), kind="mail"):
         text = f"(Test mode. In live mode this would go to: {to})\n\n{text}"
         to = test_to
     msg = {"sender": SENDER, "to": [{"email": to}], "replyTo": REPLY_TO, "subject": subject, "textContent": text}
-    if live and COPY_TO and COPY_TO.lower() != to.lower():
+    if is_live and COPY_TO and COPY_TO.lower() != to.lower():
         msg["bcc"] = [{"email": COPY_TO}]
     if attachments:
         msg["attachment"] = [{"name": n, "content": base64.b64encode(b).decode()} for n, b in attachments]
@@ -108,8 +119,8 @@ def send(to, subject, text, attachments=(), kind="mail"):
                                           "accept": "application/json"})
     with urllib.request.urlopen(req, timeout=60) as r:
         r.read()
-    note(f"{kind}: sent ({'live' if live else 'test'})")
-    return "sent" if live else "test"
+    note(f"{kind}: sent ({'live' if is_live else 'test'})")
+    return "sent" if is_live else "test"
 
 
 # ---------- orders ----------
@@ -139,7 +150,7 @@ def next_no(state):
     y = str(TODAY.year)
     n = state.setdefault("last_no", {}).get(y, 0) + 1
     state["last_no"][y] = n
-    return f"EPI-{y}-{n:03d}"
+    return f"{'EPI' if live() else 'TEST'}-{y}-{n:03d}"
 
 
 def add_month(d):
@@ -243,6 +254,19 @@ def statements():
     return items
 
 
+def monocheck():
+    """Read-only: does the token see the FOP accounts? Prints counts only (public log)."""
+    if not env("MONO_TOKEN"):
+        print("monobank: MONO_TOKEN not set")
+        return
+    info = mono("/personal/client-info")
+    acc = info.get("accounts", [])
+    fop = [a for a in acc if a.get("type") == "fop"]
+    cnt = lambda cur: sum(a.get("currencyCode") == cur for a in fop)
+    print(f"monobank: token works; FOP accounts EUR={cnt(EUR)} USD={cnt(USD)} UAH={cnt(980)}; other accounts {len(acc) - len(fop)}")
+    note(f"monobank check: FOP EUR={cnt(EUR)} USD={cnt(USD)} UAH={cnt(980)}")
+
+
 def welcome(c, inv, start):
     plan = PLANS[c["plan"]]
     text = (f"Hello{(' ' + c['contact']) if c.get('contact') else ''},\n\nWe have received your payment for invoice "
@@ -329,14 +353,15 @@ def renew():
 
 def status_file():
     clients = load("clients.json", [])
-    out = [f"# Billing status {TODAY}", "", "| Client | Company | Plan | Status | Paid until | Open invoices |", "|---|---|---|---|---|---|"]
+    out = [f"# Billing status {TODAY} ({'LIVE' if live() else 'TEST: clients-test.json'})", "", "| Client | Company | Plan | Status | Paid until | Open invoices |", "|---|---|---|---|---|---|"]
     for c in clients:
         open_ = [f"{i['no']} ({i['status']}, due {i['due']})" for i in c.get("invoices", []) if i["status"] != "paid"]
         out.append(f"| {c['id']} | {c['company']} | {c['plan']} | {c['status']} | {c.get('paid_until', '')} | {'; '.join(open_)} |")
     overdue = [i["no"] for c in clients for i in c.get("invoices", [])
                if i["status"] == "open" and date.fromisoformat(i["due_iso"]) < TODAY]
-    out += ["", f"Overdue invoices: {', '.join(overdue) or 'none'}", f"Mode: {'LIVE' if env('BILLING_LIVE').lower() == 'yes' else 'TEST'}"]
-    open(os.path.join(B, "status.md"), "w", encoding="utf-8").write("\n".join(out) + "\n")
+    out += ["", f"Overdue invoices: {', '.join(overdue) or 'none'}", f"Mode: {'LIVE' if live() else 'TEST'}"]
+    with open(os.path.join(B, "status.md" if live() else "status-test.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
 
 
 # ---------- weekly reports ----------
@@ -397,6 +422,8 @@ def main(argv):
             renew()
         elif cmd == "cycle":
             intake(); payments(); renew()
+        elif cmd == "monocheck":
+            monocheck()
         elif cmd == "reports":
             reports(argv[1])
         else:

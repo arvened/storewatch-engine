@@ -45,13 +45,14 @@ class Billing(unittest.TestCase):
         self.order()
         self.order("bad.json", email="not-an-email")
         bl.intake()
-        c = json.load(open(os.path.join(bl.B, "clients.json")))
+        self.assertFalse(os.path.exists(os.path.join(bl.B, "clients.json")))   # test mode never touches real clients
+        c = json.load(open(os.path.join(bl.B, "clients-test.json")))
         self.assertEqual(len(c), 1)
         self.assertEqual(c[0]["status"], "invoiced")
         self.assertEqual(c[0]["countries"], ["AT", "DE"])
         inv = c[0]["invoices"][0]
-        self.assertEqual(inv["no"], "EPI-2027-001")
-        self.assertTrue(os.path.exists(os.path.join(bl.B, "invoices", "EPI-2027-001.pdf")))
+        self.assertEqual(inv["no"], "TEST-2027-001")
+        self.assertTrue(os.path.exists(os.path.join(bl.B, "invoices", "TEST-2027-001.pdf")))
         self.assertTrue(os.path.exists(os.path.join(bl.B, "rejected", "bad.json")))
         mail = self.outbox()[0]
         self.assertEqual(mail["to"][0]["email"], "test@example.org")      # test mode: never the real client
@@ -65,14 +66,15 @@ class Billing(unittest.TestCase):
         os.environ.pop("INVOICE_BANK_SWIFT")
         self.order()
         bl.intake()
-        c = json.load(open(os.path.join(bl.B, "clients.json")))
+        c = bl.load("clients.json", [])
         self.assertEqual(c[0]["status"], "ordered")
         os.environ.update(SELLER)
         bl.intake()                                   # next run: details are there now
-        c = json.load(open(os.path.join(bl.B, "clients.json")))
+        c = bl.load("clients.json", [])
         self.assertEqual(c[0]["status"], "invoiced")
 
     def test_payment_match_and_renewal(self):
+        os.environ["BILLING_LIVE"] = "yes"
         self.order()
         bl.intake()
         clients, state = bl.load("clients.json", []), bl.load("state.json", {})
@@ -98,6 +100,7 @@ class Billing(unittest.TestCase):
         self.assertEqual(inv[1]["period_start"], "2027-02-11")
 
     def test_short_payment_waits(self):
+        os.environ["BILLING_LIVE"] = "yes"
         self.order()
         bl.intake()
         clients, state = bl.load("clients.json", []), bl.load("state.json", {})
