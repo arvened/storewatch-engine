@@ -384,7 +384,7 @@ def check(out: Path, only: str, per_niche: int = 80) -> None:
     for f in sorted(out.glob("*.txt")):
         niche = f.stem
         region_dir = out.name.startswith("discovery-")
-        if niche not in WORDS and not region_dir:
+        if niche == "seen" or (niche not in WORDS and not region_dir):
             continue
         rows = [l for l in f.read_text(encoding="utf-8").splitlines() if l.startswith("http")]
         n = 0
