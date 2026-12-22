@@ -10,7 +10,11 @@ on:
   workflow_dispatch:
     inputs:
       smoke:
-        description: "Send one test order and take a screenshot"
+        description: "Send one test order through the form"
+        type: boolean
+        default: true
+      screenshot:
+        description: "Save a phone-size screenshot of the form"
         type: boolean
         default: true
 
@@ -71,14 +75,14 @@ jobs:
             --form-string "note=Test order sent by the deploy check" --form-string terms=yes --form-string "t=$t" \
             | grep -q "Thank you" && echo "test order: saved"
       - name: Screenshot of the form
-        if: steps.check.outputs.ok == 'true' && inputs.smoke && steps.deploy.outputs.url != ''
+        if: steps.check.outputs.ok == 'true' && inputs.screenshot && steps.deploy.outputs.url != ''
         env:
           URL: ${{ steps.deploy.outputs.url }}
           GH: ${{ secrets.DATA_TOKEN }}
           REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
         run: |
           npx --yes playwright@1 install --with-deps chromium >/dev/null 2>&1
-          npx --yes playwright@1 screenshot --device="iPhone 13" --full-page "$URL/" /tmp/form.png
+          npx --yes playwright@1 screenshot --browser=chromium --viewport-size=390,844 --full-page "$URL/" /tmp/form.png
           sha=$(curl -fsS -H "Authorization: Bearer $GH" "https://api.github.com/repos/$REPO/contents/billing/preview/order-form.png" | python3 -c "import json,sys;print(json.load(sys.stdin).get('sha',''))" 2>/dev/null || true)
           SHA="$sha" python3 - <<'PY' > /tmp/body.json
           import base64, json, os
