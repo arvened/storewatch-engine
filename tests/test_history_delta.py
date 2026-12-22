@@ -42,3 +42,40 @@ def test_plan_kind():
     assert history_r2.plan_kind("2026-12-05", "2026-12-02", "2026-12-02") == "delta"
     assert history_r2.plan_kind("2026-12-05", "2026-12-02", "2026-12-01") == "base"   # hole in R2
     assert history_r2.plan_kind("2027-01-01", "2026-12-31", "2026-12-31") == "base"   # new month
+
+
+def _fake_r2(tmp_path, monkeypatch):
+    """A local folder that behaves like r2.sh put/get/ls."""
+    store = tmp_path / "r2"
+    store.mkdir()
+    sh = tmp_path / "fake_r2.sh"
+    sh.write_text(
+        '#!/usr/bin/env bash\nS="%s"\ncase "$1" in\n'
+        '  put) mkdir -p "$S/$(dirname "$3")"; cp "$2" "$S/$3";;\n'
+        '  get) [ -f "$S/$2" ] || exit 1; cp "$S/$2" "$3";;\n'
+        '  ls) cd "$S" || exit 1; find "$2" -type f 2>/dev/null | while read -r k; do '
+        'echo "2026-12-22 00:00:00 $(stat -c %%s "$k") $k"; done;;\n'
+        '  total) echo 0;;\nesac\n' % store, encoding="utf-8")
+    monkeypatch.setattr(history_r2, "R2", str(sh))
+    return store
+
+
+def test_rewritten_git_day_is_stored_again(tmp_path, monkeypatch):
+    # 21.12.2026: a retry rewrote an already stored day in git; R2 kept the old one and every
+    # later day rebuilt from R2 differed from git. The day must be stored again.
+    _fake_r2(tmp_path, monkeypatch)
+    h = tmp_path / "hist" / "choco"
+    h.mkdir(parents=True)
+    day(h / "2026-12-20.csv.gz", "2026-12-20T02:00", [("a", "Dark", "5", "1"), ("b", "Milk", "4", "1")])
+    day(h / "2026-12-21.csv.gz", "2026-12-21T02:00", [("a", "Dark", "5", "1"), ("b", "Milk", "4.5", "1")])
+    out = str(tmp_path / "status.md")
+    run = lambda: history_r2.main(["--history", str(tmp_path / "hist"), "--niches", "choco", "--out", out])
+    run()
+    # the retry rewrites 21.12 with a later snapshot; 22.12 is collected after it
+    day(h / "2026-12-21.csv.gz", "2026-12-21T14:00", [("a", "Dark", "5.2", "1"), ("b", "Milk", "4.5", "1"),
+                                                     ("c", "White", "3", "1")])
+    day(h / "2026-12-22.csv.gz", "2026-12-22T02:00", [("a", "Dark", "5.2", "1"), ("c", "White", "3", "1")])
+    run()
+    text = open(out, encoding="utf-8").read()
+    assert "stored again" in text
+    assert "ЕСТЬ РАСХОЖДЕНИЯ" not in text

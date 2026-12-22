@@ -88,6 +88,19 @@ def git_days(folder):
     return sorted(m.group(1) for f in os.listdir(folder) if (m := DAY.match(f)))
 
 
+def git_day_changed(entry, kind, src):
+    """Was the git file of an already stored day rewritten since it was stored?
+    Newer manifest entries keep the sum of the git file (src_sha256); older ones only the
+    sum of what was stored (equal to the git file for a base copy) and the row count."""
+    if not entry:
+        return False
+    if entry.get("src_sha256"):
+        return entry["src_sha256"] != content_sha(src)
+    if kind == "base" and entry.get("sha256"):
+        return entry["sha256"] != content_sha(src)
+    return entry.get("rows") is not None and entry["rows"] != count_rows(src)
+
+
 def plan_kind(day, prev_git, prev_stored):
     """base or delta for a day that is not in R2 yet"""
     if prev_git is None or prev_stored != prev_git:
@@ -106,11 +119,19 @@ def sync_niche(niche, folder, verify, dry, total, tmp, manifests):
     last_stored = None
     for i, day in enumerate(days):
         prev_git = days[i - 1] if i else None
-        if day in have:
-            last_stored = day
-            continue
-        kind = plan_kind(day, prev_git, last_stored)
         src = os.path.join(folder, f"{day}.csv.gz")
+        if day in have:
+            if not git_day_changed(mdays.get(day), have[day][0], src):
+                last_stored = day
+                continue
+            # the git file of a stored day was rewritten (21.12.2026: an automatic retry re-collected
+            # a saved day): store it again under the same key, so the chain matches git again
+            kind = have[day][0]
+            if kind == "delta" and (prev_git is None or last_stored != prev_git):
+                kind = "base"
+            notes.append(f"{day}: git file changed after storing, stored again ({kind})")
+        else:
+            kind = plan_kind(day, prev_git, last_stored)
         out = src
         if kind == "delta":
             out = os.path.join(tmp, f"{niche}-{day}.delta.csv.gz")
@@ -131,6 +152,7 @@ def sync_niche(niche, folder, verify, dry, total, tmp, manifests):
         if not dry:
             r2("put", out, f"hist/{niche}/{kind}/{day}.csv.gz")
         mdays[day] = dict(kind=kind, bytes=size, sha256=content_sha(out), rows=count_rows(src),
+                          src_sha256=content_sha(src),
                           stored_at=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"))
         have[day] = (kind, size)
         total[0] += size
