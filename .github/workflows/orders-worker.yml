@@ -1,10 +1,18 @@
 name: Order form worker (Cloudflare deploy)
-# Deploys cloudflare-orders/ (order form + terms). Manual run only: nothing goes public until Eduard says so.
+# Deploys cloudflare-orders/ (the order form). Manual run only: nothing goes public until Eduard says «публикуй».
+# Without a custom domain the form lives only at its workers.dev address, which no page links to.
 # Secrets used: CLOUDFLARE_API_TOKEN; ORDERS_WRITE_TOKEN (GitHub fine-grained token, Contents: Read and write,
-# ONLY storewatch-data; if not set, DATA_TOKEN is used); INVOICE_NAME + INVOICE_ADDRESS (seller line on the terms page).
+# ONLY storewatch-data; if not set, DATA_TOKEN is used).
+# "smoke" = after the deploy, send one test order through the form (email = BILLING_TEST_TO) and save a
+# phone-size screenshot of the form to storewatch-data/billing/preview/order-form.png.
 
 on:
   workflow_dispatch:
+    inputs:
+      smoke:
+        description: "Send one test order and take a screenshot"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -12,7 +20,7 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Secrets present?
         id: check
@@ -28,18 +36,55 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Deploy worker and set its secrets
+      - name: Deploy worker and set its secret
+        id: deploy
         if: steps.check.outputs.ok == 'true'
         working-directory: cloudflare-orders
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           WRITE_TOKEN: ${{ secrets.ORDERS_WRITE_TOKEN || secrets.DATA_TOKEN }}
-          PROVIDER: ${{ secrets.INVOICE_NAME }}, ${{ secrets.INVOICE_ADDRESS }}
           ACC: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -e
           [ -n "$ACC" ] && export CLOUDFLARE_ACCOUNT_ID="$ACC"
-          npx --yes wrangler@4 deploy
+          npx --yes wrangler@4 deploy 2>&1 | tee /tmp/deploy.log
           printf '%s' "$WRITE_TOKEN" | npx --yes wrangler@4 secret put GITHUB_TOKEN
-          printf '%s' "$PROVIDER" | npx --yes wrangler@4 secret put PROVIDER
-          echo "deployed"
+          url=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' /tmp/deploy.log | head -1)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "deployed: $url"
+      - name: Test order through the form
+        if: steps.check.outputs.ok == 'true' && inputs.smoke && steps.deploy.outputs.url != ''
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+          TO: ${{ vars.BILLING_TEST_TO }}
+        run: |
+          set -e
+          [ -n "$TO" ] || { echo "BILLING_TEST_TO not set - no test order"; exit 0; }
+          sleep 15
+          curl -fsS "$URL/" | grep -q 'name="brands"' && echo "form page: ok"
+          t=$(( $(date +%s) * 1000 - 10000 ))
+          curl -fsS -X POST "$URL/order" \
+            --form-string plan=brand --form-string brands=Ronnefeldt \
+            --form-string "company=TEST order through the form" --form-string country=DE \
+            --form-string "address=Teststrasse 1, 10115 Berlin" --form-string vat=DE000000000 \
+            --form-string "email=$TO" --form-string contact=Test --form-string countries= \
+            --form-string "note=Test order sent by the deploy check" --form-string terms=yes --form-string "t=$t" \
+            | grep -q "Thank you" && echo "test order: saved"
+      - name: Screenshot of the form
+        if: steps.check.outputs.ok == 'true' && inputs.smoke && steps.deploy.outputs.url != ''
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+          GH: ${{ secrets.DATA_TOKEN }}
+          REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+        run: |
+          npx --yes playwright@1 install --with-deps chromium >/dev/null 2>&1
+          npx --yes playwright@1 screenshot --device="iPhone 13" --full-page "$URL/" /tmp/form.png
+          sha=$(curl -fsS -H "Authorization: Bearer $GH" "https://api.github.com/repos/$REPO/contents/billing/preview/order-form.png" | python3 -c "import json,sys;print(json.load(sys.stdin).get('sha',''))" 2>/dev/null || true)
+          SHA="$sha" python3 - <<'PY' > /tmp/body.json
+          import base64, json, os
+          b = {"message": "billing: order form screenshot", "content": base64.b64encode(open("/tmp/form.png", "rb").read()).decode()}
+          if os.environ.get("SHA"): b["sha"] = os.environ["SHA"]
+          print(json.dumps(b))
+          PY
+          curl -fsS -X PUT -H "Authorization: Bearer $GH" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$REPO/contents/billing/preview/order-form.png" -d @/tmp/body.json >/dev/null && echo "screenshot: saved"

@@ -1,9 +1,8 @@
 // EU Price Index order form (decision 21.12.2026, 11:53). Deployed by .github/workflows/orders-worker.yml.
 //   GET  /        the order form (no scripts, no cookies, no outside resources)
-//   GET  /terms   subscription terms
+//   GET  /terms   redirects to https://eupriceindex.com/terms/
 //   POST /order   saves the order as billing/inbox/<id>.json in the PRIVATE data repo; billing.yml makes the invoice.
-// Secrets (set by the deploy workflow, never in code): GITHUB_TOKEN (contents write on the data repo),
-// PROVIDER (seller name and address for the terms page). Vars: DATA_REPO, GOVERNING_LAW (empty = line left out).
+// Secret (set by the deploy workflow, never in code): GITHUB_TOKEN (contents write on the data repo). Var: DATA_REPO.
 
 const PLANS = {
   brand: ["Brand", 199, "1 brand, all countries we track, weekly report and table"],
@@ -51,29 +50,10 @@ ${err ? `<p style="color:#b00020"><b>${esc(err)}</b></p>` : ""}
 <label for="x">Anything we should know (optional)</label><textarea id="x" name="note" rows="3" maxlength="500"></textarea>
 <div class="hp" aria-hidden="true"><label>Website<input name="website" tabindex="-1" autocomplete="off"></label></div>
 <input type="hidden" name="t" value="${Date.now()}">
-<div class="r"><label><input type="checkbox" name="terms" value="yes" required> <span>I accept the <a href="/terms">subscription terms</a>.</span></label></div>
+<div class="r"><label><input type="checkbox" name="terms" value="yes" required> <span>I accept the <a href="https://eupriceindex.com/terms/" target="_blank" rel="noopener">Terms of Service</a> and have read the <a href="https://eupriceindex.com/privacy/" target="_blank" rel="noopener">Privacy Policy</a>.</span></label></div>
 <button type="submit">Send order</button></form>
-<p class="m">We use your details only to send invoices and reports. No cookies on this page.</p>`);
-}
-
-function terms(env) {
-  const law = (env.GOVERNING_LAW || "").trim();
-  const provider = (env.PROVIDER || "").trim();
-  const items = [
-    ["Service", "EU Price Index reads the public prices of online shops and sends the customer a weekly report on its brand: coverage, price gaps between shops for the same product, price levels by country, discounting and changes since last week, plus a table of every offer."],
-    ["Plans and prices", "Brand: 1 brand, €199 per month. Portfolio: up to 3 brands and email alerts, €399 per month. Distributor: up to 10 brands and full export, €599 per month."],
-    ["Payment", "Monthly in advance by bank transfer against our invoice, due within 7 days. The first report remains free."],
-    ["Taxes", "Prices exclude VAT. The provider is a Ukrainian sole proprietor on the simplified tax system and is not a VAT payer. Where VAT applies, the customer accounts for it under the reverse-charge rules of its country."],
-    ["Start and cancellation", "The subscription starts on the Monday after the first payment. The customer can cancel at any time by email to partners@eupriceindex.com; the paid month runs to its end and is not refunded. No minimum term."],
-    ["Data", "Reports use only prices that any visitor can see. We never log in to shops, never bypass bot protection and respect robots.txt. Each report shows the date the data was read."],
-    ["Use of reports", "The report shows where products stand. Pricing decisions stay with the customer, within EU competition law: a brand may not set or enforce resale prices. We give no advice on pressuring resellers."],
-    ["Accuracy", "We check product matching by barcode or by name and pack size, but cannot guarantee that every price is complete or correct. Our liability is limited to the fees paid for the current month."],
-    ["Customer data", "We keep only the contact details needed to send reports and invoices, and never share them."],
-    ["Acceptance", "Payment of the first invoice means acceptance of these terms. We give 30 days' notice by email of any change."],
-  ];
-  if (provider || law) items.push(["Provider and law", [provider, law ? `Governing law: ${law}.` : ""].filter(Boolean).join(". ")]);
-  return page("Subscription terms: EU Price Index", `<h1>Subscription terms</h1><ol>${items.map(([h, t]) =>
-    `<li><b>${esc(h)}.</b> ${esc(t)}</li>`).join("")}</ol><p class="m">Contact: partners@eupriceindex.com · eupriceindex.com</p>`);
+<p class="m">We use your details only to send invoices and reports. No cookies on this page. Questions: partners@eupriceindex.com</p>
+<p class="m"><a href="https://eupriceindex.com/brands/">← Plans and prices</a></p>`);
 }
 
 const b64 = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
@@ -82,7 +62,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/order")) return form();
-    if (request.method === "GET" && url.pathname === "/terms") return terms(env);
+    if (request.method === "GET" && url.pathname === "/terms") return Response.redirect("https://eupriceindex.com/terms/", 302);
     if (request.method !== "POST" || url.pathname !== "/order") return page("Not found", "<p>Not found.</p>", 404);
 
     const len = Number(request.headers.get("content-length") || 0);
@@ -119,7 +99,7 @@ export default {
     });
     if (!r.ok) return form("Sorry, the order could not be saved. Please try again or email partners@eupriceindex.com.");
     return page("Thank you", `<h1>Thank you</h1><p>We have your order for the <b>${esc(PLANS[o.plan][0])}</b> plan.
-The invoice comes to <b>${esc(o.email)}</b> within a few hours. Your weekly reports start on the Monday after payment.</p>
+The invoice comes to <b>${esc(o.email)}</b> by email, usually within an hour. Your weekly reports start on the Monday after payment.</p>
 <p class="m">Questions: partners@eupriceindex.com</p>`);
   },
 };

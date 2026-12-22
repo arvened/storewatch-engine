@@ -9,4 +9,3 @@ workers_dev = true
 
 [vars]
 DATA_REPO = "arvened/storewatch-data"
-GOVERNING_LAW = ""

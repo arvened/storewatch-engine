@@ -7,7 +7,8 @@ name: Billing (orders, invoices, payments)
 
 on:
   schedule:
-    - cron: "17 5-19/2 * * *"   # every 2 hours, 07:17-21:17 Kyiv
+    - cron: "*/15 5-20 * * *"   # every 15 minutes, 07:00-22:45 Kyiv: an order gets its invoice within the hour
+    - cron: "17 21,1 * * *"     # and twice at night
   workflow_dispatch:
 
 permissions:
