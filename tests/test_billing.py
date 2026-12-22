@@ -170,3 +170,34 @@ UNJSUAUKXXX"""
         self.assertNotIn("___", text)
         self.assertIn("Beneficiary address 01001", text)
         self.assertTrue(all("NOT FOUND" not in l for l in bl.invoice_pdf.check(s)))
+
+
+class MixedBankText(unittest.TestCase):
+    """One pasted text with a SEPA account first and the Ukrainian account for SWIFT after it (sample data)."""
+    MIXED = """Поповнення з-за кордону
+SEPA
+Receiver: TEST SELLER
+IBAN: GB00 TEST 0000 0000 0000 00
+BIC: TESTGB21
+Address: 1 Test Street, London
+SWIFT
+Receiver: PE TEST SELLER
+IBAN: UA21 3220 0100 0002 6007 2331 5661 2
+SWIFT/BIC: UNJSUAUKXXX
+Receiver address: 01001, Kyiv, Ukraine
+Correspondent bank: TEST BANK AG
+SWIFT: TESTDEFFXXX
+Шаблон для призначення платежу: ____"""
+
+    def test_swift_takes_the_ukrainian_account(self):
+        p = bl.invoice_pdf.parse_bank(self.MIXED, prefer="UA")
+        self.assertTrue(p["iban"].startswith("UA21"))
+        self.assertEqual(p["bic"], "UNJSUAUKXXX")
+        self.assertEqual(p["beneficiary"], "PE TEST SELLER")
+        self.assertEqual(p["address"], "01001, Kyiv, Ukraine")
+
+    def test_sepa_keeps_the_first_account(self):
+        p = bl.invoice_pdf.parse_bank(self.MIXED)
+        self.assertTrue(p["iban"].startswith("GB00"))
+        self.assertEqual(p["bic"], "TESTGB21")
+        self.assertEqual(p["beneficiary"], "TEST SELLER")

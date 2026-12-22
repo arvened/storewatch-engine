@@ -17,51 +17,59 @@ VAT_LINE = ("VAT: not charged. The seller is a Ukrainian single-tax payer (group
 IBAN_RE = re.compile(r"\b([A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,8}(?:[ ]?[A-Z0-9]{1,4})?)\b")
 BIC_RE = re.compile(r"\b([A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?)\b")
 LBL = {   # labels as banks write them (EN / UA / RU); "address" and "bank" are checked before "beneficiary"
-    "address": r"(beneficiary'?s? address|address of (the )?beneficiary|адреса отримувача|адреса одержувача|адрес получателя|address|адреса|адрес)",
-    "bank": r"(beneficiary'?s? bank|bank of (the )?beneficiary|банк отримувача|банк одержувача|банк получателя|bank name)",
-    "beneficiary": r"(beneficiary name|name of (the )?beneficiary|beneficiary|отримувач|одержувач|получатель|назва отримувача)",
+    "address": r"((beneficiary|receiver|recipient)'?s? address|address of (the )?(beneficiary|receiver)|адреса отримувача|адреса одержувача|адрес получателя|address|адреса|адрес)",
+    "bank": r"((beneficiary|receiver)'?s? bank|bank of (the )?(beneficiary|receiver)|банк отримувача|банк одержувача|банк получателя|bank name)",
+    "beneficiary": r"(beneficiary name|receiver name|recipient name|name of (the )?(beneficiary|receiver)|beneficiary|receiver|recipient|отримувач|одержувач|получатель|назва отримувача)",
     "bic": r"(swift ?/ ?bic|swift code|bic code|swift|bic|код swift)",
     "intermediary": r"(intermediary|correspondent|банк-посередник|банк-кореспондент|банк посередник|корреспондент)",
 }
 
 
-def parse_bank(text):
+def parse_bank(text, prefer=None):
     """Pull IBAN, BIC, beneficiary, address and bank out of the details pasted from the bank app.
-    Lines after a mention of an intermediary/correspondent bank are not used for the beneficiary's BIC."""
-    out = {"iban": "", "bic": "", "beneficiary": "", "address": "", "bank": ""}
+    prefer="UA": when the text holds several accounts (a monobank text has a SEPA account and the Ukrainian
+    account for SWIFT), take the IBAN and BIC of that country, and the name and address written nearest to it.
+    A BIC written after an intermediary/correspondent bank is never taken."""
     lines = [l.strip() for l in (text or "").splitlines()]
-    m = IBAN_RE.search((text or "").upper())
-    if m:
-        out["iban"] = re.sub(r"\s+", " ", m.group(1)).strip()
+    ibans, bics, fields = [], [], {"beneficiary": [], "address": [], "bank": []}
     inter = False
     for i, l in enumerate(lines):
-        low = l.lower()
+        low, up = l.lower(), l.upper()
+        for m in IBAN_RE.finditer(up):
+            ibans.append((i, re.sub(r"\s+", " ", m.group(1)).strip()))
         if re.search(LBL["intermediary"], low):
             inter = True
         for key in ("address", "bank", "bic", "beneficiary"):
             mm = re.match(r"^\s*[-•*]?\s*" + LBL[key] + r"\s*(\(.*?\))?\s*[:：\-–]?\s*(.*)$", low)
             if not mm:
                 continue
-            val = l[len(l) - len(mm.group(mm.lastindex)):].strip() if mm.group(mm.lastindex) else ""
+            tail = mm.group(mm.lastindex) or ""
+            val = l[len(l) - len(tail):].strip() if tail else ""
+            j = i
             if not val:   # value on the next non-empty line
-                val = next((x for x in lines[i + 1:] if x), "")
+                j = next((k for k in range(i + 1, len(lines)) if lines[k]), i)
+                val = lines[j] if j != i else ""
             if key == "bic":
-                b = BIC_RE.search(val.upper())
-                if b and not out["bic"] and not inter:
-                    out["bic"] = b.group(1)
-            elif key == "beneficiary" and inter:
-                pass
-            elif not out[key] and not IBAN_RE.fullmatch(val.upper().strip()):
-                out[key] = val.strip(" ;,")
+                bb = BIC_RE.search(val.upper())
+                if bb and not inter:
+                    bics.append((j, bb.group(1)))
+            elif val and not (key == "beneficiary" and inter) and not IBAN_RE.fullmatch(val.upper().strip()):
+                fields[key].append((j, val.strip(" ;,")))
             break
-    if not out["bic"]:   # a bare BIC line before any intermediary bank
-        for l in lines:
-            if re.search(LBL["intermediary"], l.lower()):
-                break
-            b = BIC_RE.fullmatch(l.strip().upper())
-            if b:
-                out["bic"] = b.group(1)
-                break
+        else:
+            bb = BIC_RE.fullmatch(up.strip())
+            if bb and not inter:
+                bics.append((i, bb.group(1)))
+    out = {"iban": "", "bic": "", "beneficiary": "", "address": "", "bank": ""}
+    if not ibans:
+        return out
+    pick = next((x for x in ibans if prefer and x[1].startswith(prefer)), ibans[0])
+    out["iban"], at = pick[1], pick[0]
+    near = lambda c: min(c, key=lambda x: (abs(x[0] - at), x[0] < at))[1] if c else ""
+    cand = [x for x in bics if prefer and x[1][4:6] == prefer] or bics
+    out["bic"] = near(cand)
+    for k in fields:
+        out[k] = near(fields[k])
     return out
 
 
@@ -97,7 +105,7 @@ def payment_blocks(s):
         f = [("IBAN", p["iban"]), ("BIC", p["bic"]), ("Beneficiary", p["beneficiary"] or s["NAME"])]
         blocks.append(("SEPA transfer (from the EU/EEA)", [x for x in f if x[1]]))
     if s["BANK_SWIFT"]:
-        p = parse_bank(s["BANK_SWIFT"])
+        p = parse_bank(s["BANK_SWIFT"], prefer="UA")     # the FOP's own account in Ukraine
         f = [("IBAN", p["iban"]), ("SWIFT/BIC", p["bic"]), ("Beneficiary", p["beneficiary"] or s["NAME"]),
              ("Beneficiary address", p["address"]), ("Bank", p["bank"])]
         blocks.append(("SWIFT transfer", [x for x in f if x[1]]))
@@ -111,7 +119,7 @@ def check(s):
         if not s[name]:
             res.append(f"{name}: empty")
             continue
-        p = parse_bank(s[name])
+        p = parse_bank(s[name], prefer="UA" if name == "BANK_SWIFT" else None)
         need = ["iban", "bic", "beneficiary"] + (["address"] if name == "BANK_SWIFT" else [])
         part = []
         for k in need:
@@ -121,6 +129,8 @@ def check(s):
                 part.append("beneficiary from INVOICE_NAME")
             else:
                 part.append(f"{k} NOT FOUND")
+        if name == "BANK_SWIFT" and p["iban"] and not p["iban"].startswith("UA"):
+            part.append("WARNING: no Ukrainian IBAN found")
         res.append(f"{name}: " + ", ".join(part))
     return res
 
