@@ -125,3 +125,48 @@ class Billing(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BankText(unittest.TestCase):
+    """Pasted bank details -> short English fields (sample texts, not real details)."""
+    SWIFT_UA = """Поповнення з-за кордону
+Отримувач: FOP TEST SELLER
+IBAN: UA21 3220 0100 0002 6007 2331 5661 2
+Адреса отримувача: 01001, Ukraine, Kyiv, Test str. 1
+Банк отримувача: JSC UNIVERSAL BANK
+SWIFT: UNJSUAUKXXX
+Банк-посередник: TEST INTERMEDIARY BANK AG
+SWIFT: TESTDEFFXXX
+Важливо знати
+Шаблон для призначення платежу: ____________"""
+    SEPA_EN = """SEPA
+Beneficiary
+FOP TEST SELLER
+IBAN
+UA213220010000026007233156612
+BIC
+UNJSUAUKXXX"""
+
+    def test_ukrainian_swift_block(self):
+        p = bl.invoice_pdf.parse_bank(self.SWIFT_UA)
+        self.assertEqual(p["iban"], "UA21 3220 0100 0002 6007 2331 5661 2")
+        self.assertEqual(p["bic"], "UNJSUAUKXXX")          # not the intermediary's
+        self.assertEqual(p["beneficiary"], "FOP TEST SELLER")
+        self.assertEqual(p["address"], "01001, Ukraine, Kyiv, Test str. 1")
+        self.assertEqual(p["bank"], "JSC UNIVERSAL BANK")
+
+    def test_label_on_its_own_line(self):
+        p = bl.invoice_pdf.parse_bank(self.SEPA_EN)
+        self.assertEqual(p["iban"], "UA213220010000026007233156612")
+        self.assertEqual(p["bic"], "UNJSUAUKXXX")
+        self.assertEqual(p["beneficiary"], "FOP TEST SELLER")
+
+    def test_blocks_in_english_only(self):
+        s = {"NAME": "FOP TEST SELLER", "ADDRESS": "x", "TAX_ID": "1", "BANK_SEPA": self.SEPA_EN, "BANK_SWIFT": self.SWIFT_UA}
+        blocks = bl.invoice_pdf.payment_blocks(s)
+        self.assertEqual([b[0] for b in blocks], ["SEPA transfer (from the EU/EEA)", "SWIFT transfer"])
+        text = " ".join(f"{k} {v}" for _, f in blocks for k, v in f)
+        self.assertNotIn("Важливо", text)
+        self.assertNotIn("___", text)
+        self.assertIn("Beneficiary address 01001", text)
+        self.assertTrue(all("NOT FOUND" not in l for l in bl.invoice_pdf.check(s)))

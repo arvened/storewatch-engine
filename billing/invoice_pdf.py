@@ -6,12 +6,63 @@ Seller details come ONLY from environment variables (GitHub Secrets), never from
   INVOICE_TAX_ID   РНОКПП
   INVOICE_BANK_SEPA / INVOICE_BANK_SWIFT  multi-line payment details copied from the bank app
 """
-import os
+import os, re
 
 FONT_DIRS = ["/usr/share/fonts/truetype/dejavu"]
 VAT_LINE = ("VAT: not charged. The seller is a Ukrainian single-tax payer (group 3) and is not a VAT payer. "
             "Where VAT applies, the customer accounts for it under reverse charge in its country "
             "(Art. 196, Directive 2006/112/EC).")
+
+
+IBAN_RE = re.compile(r"\b([A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,8}(?:[ ]?[A-Z0-9]{1,4})?)\b")
+BIC_RE = re.compile(r"\b([A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?)\b")
+LBL = {   # labels as banks write them (EN / UA / RU); "address" and "bank" are checked before "beneficiary"
+    "address": r"(beneficiary'?s? address|address of (the )?beneficiary|адреса отримувача|адреса одержувача|адрес получателя|address|адреса|адрес)",
+    "bank": r"(beneficiary'?s? bank|bank of (the )?beneficiary|банк отримувача|банк одержувача|банк получателя|bank name)",
+    "beneficiary": r"(beneficiary name|name of (the )?beneficiary|beneficiary|отримувач|одержувач|получатель|назва отримувача)",
+    "bic": r"(swift ?/ ?bic|swift code|bic code|swift|bic|код swift)",
+    "intermediary": r"(intermediary|correspondent|банк-посередник|банк-кореспондент|банк посередник|корреспондент)",
+}
+
+
+def parse_bank(text):
+    """Pull IBAN, BIC, beneficiary, address and bank out of the details pasted from the bank app.
+    Lines after a mention of an intermediary/correspondent bank are not used for the beneficiary's BIC."""
+    out = {"iban": "", "bic": "", "beneficiary": "", "address": "", "bank": ""}
+    lines = [l.strip() for l in (text or "").splitlines()]
+    m = IBAN_RE.search((text or "").upper())
+    if m:
+        out["iban"] = re.sub(r"\s+", " ", m.group(1)).strip()
+    inter = False
+    for i, l in enumerate(lines):
+        low = l.lower()
+        if re.search(LBL["intermediary"], low):
+            inter = True
+        for key in ("address", "bank", "bic", "beneficiary"):
+            mm = re.match(r"^\s*[-•*]?\s*" + LBL[key] + r"\s*(\(.*?\))?\s*[:：\-–]?\s*(.*)$", low)
+            if not mm:
+                continue
+            val = l[len(l) - len(mm.group(mm.lastindex)):].strip() if mm.group(mm.lastindex) else ""
+            if not val:   # value on the next non-empty line
+                val = next((x for x in lines[i + 1:] if x), "")
+            if key == "bic":
+                b = BIC_RE.search(val.upper())
+                if b and not out["bic"] and not inter:
+                    out["bic"] = b.group(1)
+            elif key == "beneficiary" and inter:
+                pass
+            elif not out[key] and not IBAN_RE.fullmatch(val.upper().strip()):
+                out[key] = val.strip(" ;,")
+            break
+    if not out["bic"]:   # a bare BIC line before any intermediary bank
+        for l in lines:
+            if re.search(LBL["intermediary"], l.lower()):
+                break
+            b = BIC_RE.fullmatch(l.strip().upper())
+            if b:
+                out["bic"] = b.group(1)
+                break
+    return out
 
 
 def seller():
@@ -36,6 +87,42 @@ def _safe(t, latin):
     if not latin:
         return t
     return (t or "").encode("latin-1", "replace").decode("latin-1")
+
+
+def payment_blocks(s):
+    """[(title, [(label, value)])]: SEPA (from the EU/EEA) and SWIFT, only the fields found."""
+    blocks = []
+    if s["BANK_SEPA"]:
+        p = parse_bank(s["BANK_SEPA"])
+        f = [("IBAN", p["iban"]), ("BIC", p["bic"]), ("Beneficiary", p["beneficiary"] or s["NAME"])]
+        blocks.append(("SEPA transfer (from the EU/EEA)", [x for x in f if x[1]]))
+    if s["BANK_SWIFT"]:
+        p = parse_bank(s["BANK_SWIFT"])
+        f = [("IBAN", p["iban"]), ("SWIFT/BIC", p["bic"]), ("Beneficiary", p["beneficiary"] or s["NAME"]),
+             ("Beneficiary address", p["address"]), ("Bank", p["bank"])]
+        blocks.append(("SWIFT transfer", [x for x in f if x[1]]))
+    return blocks
+
+
+def check(s):
+    """Which fields were found in each pasted block (names only, never values)."""
+    res = []
+    for name in ("BANK_SEPA", "BANK_SWIFT"):
+        if not s[name]:
+            res.append(f"{name}: empty")
+            continue
+        p = parse_bank(s[name])
+        need = ["iban", "bic", "beneficiary"] + (["address"] if name == "BANK_SWIFT" else [])
+        part = []
+        for k in need:
+            if p[k]:
+                part.append(f"{k} ok")
+            elif k == "beneficiary" and s["NAME"]:
+                part.append("beneficiary from INVOICE_NAME")
+            else:
+                part.append(f"{k} NOT FOUND")
+        res.append(f"{name}: " + ", ".join(part))
+    return res
 
 
 def make(path, inv, client, bank_block, s):
@@ -96,9 +183,12 @@ def make(path, inv, client, bank_block, s):
     line(VAT_LINE, 8, h=4.2)
     pdf.ln(4)
     line(f"Payment by bank transfer ({inv['currency']})", 11, "B", 6)
-    line(bank_block, 10)
-    line(f"Payment reference: {inv['no']}  (please quote it, so that we can match your payment)", 10, "B")
+    for title, fields in payment_blocks(s):
+        line(title, 10, "B")
+        line("\n".join(f"{k}: {v}" for k, v in fields), 10)
+        pdf.ln(2)
+    line(f"Payment reference: {inv['no']}", 10, "B")
     pdf.ln(4)
     line("By paying this invoice the customer accepts the EU Price Index subscription terms: "
-         + (os.environ.get("TERMS_URL") or "https://order.eupriceindex.com/terms"), 8, h=4.2)
+         + (os.environ.get("TERMS_URL") or "https://eupriceindex.com/terms/"), 8, h=4.2)
     pdf.output(path)

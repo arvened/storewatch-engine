@@ -71,6 +71,16 @@ jobs:
         run: |
           python engine/billing/billing.py monocheck || true
           sleep 65    # monobank allows one request per minute
+      - name: Bank details readable? (manual runs, field names only)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          DATA_DIR: data
+          INVOICE_NAME: ${{ secrets.INVOICE_NAME }}
+          INVOICE_ADDRESS: ${{ secrets.INVOICE_ADDRESS }}
+          INVOICE_TAX_ID: ${{ secrets.INVOICE_TAX_ID }}
+          INVOICE_BANK_SEPA: ${{ secrets.INVOICE_BANK_SEPA }}
+          INVOICE_BANK_SWIFT: ${{ secrets.INVOICE_BANK_SWIFT }}
+        run: python engine/billing/billing.py bankcheck || true
       - name: Test email (manual runs)
         if: github.event_name == 'workflow_dispatch'
         env:

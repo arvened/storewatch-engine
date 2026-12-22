@@ -469,6 +469,9 @@ def main(argv):
             renew()
         elif cmd == "cycle":
             intake(); payments(); renew()
+        elif cmd == "bankcheck":
+            for l in invoice_pdf.check(invoice_pdf.seller()[0]):
+                print("bank details " + l)
         elif cmd == "mailtest":
             r = send(env("BILLING_TEST_TO") or "nobody@example.invalid", "EU Price Index: test email",
                      "Test email from the billing robot. Nothing to do.", kind="mailtest")
