@@ -1,0 +1,79 @@
+name: R2 vs git numbers (read-only)
+
+# Eduard, 23.12.2026, task 1: «Закрыть gate R2 ↔ git: прогнать проверку history-r2 с доступом к чтению R2
+# и подтвердить фактические строки, уникальные магазины и суммы по choco и tea за 23.12».
+# Rebuilds the day from R2 alone and counts rows, unique shops and the sum of prices next to the git file.
+# Only `ls` and `get` go to R2. The numbers go to the private repo (branch duet/r2-stats-<day>),
+# the public log shows only ok / mismatch / unknown. Nothing in R2 or in git main is changed.
+# Runs on a push to its own branch (Duet works only through branches); after merging, by hand.
+
+on:
+  push:
+    branches: ["duet/r2-stats-*"]
+    paths: ["tools/r2_stats.py", ".github/workflows/r2-stats.yml"]
+  workflow_dispatch:
+    inputs:
+      niches:
+        description: "niche codes, space separated"
+        default: "tea choco"
+      day:
+        description: "YYYY-MM-DD"
+        default: "2026-12-23"
+
+permissions:
+  contents: read
+
+env:
+  DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+  NICHES: ${{ github.event.inputs.niches || 'tea choco' }}
+  DAY: ${{ github.event.inputs.day || '2026-12-23' }}
+
+jobs:
+  stats:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Get the git files of the day (private)
+        env:
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+        run: |
+          U="https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git"
+          git clone -q --depth 1 --filter=blob:none --sparse "$U" data
+          P=""; for n in $NICHES; do P="$P /history/$n/$DAY.csv.gz"; done
+          git -C data sparse-checkout set --no-cone $P
+
+      - name: Rebuild from R2 and count (read-only)
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set +e
+          python tools/r2_stats.py --history data/history --niches "$NICHES" --day "$DAY" \
+            --out "data/status/r2-stats-$DAY.json"
+          echo "RC=$?" >> "$GITHUB_ENV"
+
+      - name: Save the numbers on a private branch
+        env:
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+        run: |
+          cd data
+          git config user.name "storewatch-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git"
+          B="duet/r2-stats-$DAY"
+          git checkout -q -b "$B"
+          git add "status/r2-stats-$DAY.json"
+          git commit -q -m "R2 vs git numbers for $DAY (read-only check)"
+          git push -q -f origin "HEAD:refs/heads/$B"
+
+      - name: Result
+        run: |
+          [ "${RC:-1}" = "0" ] && echo "R2 and git match" || { echo "not confirmed - see the private branch"; exit 1; }
