@@ -6,7 +6,7 @@ name: Price history to R2 (changes only) + check
 # and compares them row by row with git. Result: status/history-r2.md in the private repo.
 # Manifest (Eduard's plan 21.12.2026): hist/<niche>/manifest.json in R2 lists every stored day
 # with rows and a checksum; a combined copy is status/history-r2-manifest.json.
-# Pilot first (rule 21.12.2026): niches from repository variable HIST_R2_NICHES, default "tea choco".
+# Pilot 21-23.12.2026 on tea and chocolate was clean; from 23.12 all niches (variable HIST_R2_NICHES overrides).
 # Nothing in git is changed or deleted here.
 
 on:
@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       niches:
-        description: 'niche codes, space separated, or "all"; empty = HIST_R2_NICHES or "tea choco"'
+        description: 'niche codes, space separated, or "all"; empty = HIST_R2_NICHES or "all"'
         default: ""
       verify:
         description: "how many last stored days to rebuild and compare"
@@ -35,7 +35,7 @@ env:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 300   # first full run copies all old history
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,7 +51,7 @@ jobs:
           NICHES_IN: ${{ github.event.inputs.niches }}
           NICHES_VAR: ${{ vars.HIST_R2_NICHES }}
         run: |
-          N="${NICHES_IN:-${NICHES_VAR:-tea choco}}"
+          N="${NICHES_IN:-${NICHES_VAR:-all}}"
           echo "NICHES=$N" >> "$GITHUB_ENV"
           U="https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git"
           git clone -q --depth 1 --filter=blob:none --sparse "$U" data

@@ -28,6 +28,7 @@ from __future__ import annotations
 import csv
 import gzip
 import io
+import os
 import sys
 from collections import Counter
 
@@ -42,8 +43,26 @@ class ColumnsChanged(Exception):
     """The columns differ from the previous day: store a full copy."""
 
 
+_CACHE = {}
+
+
 def read(path):
-    """-> header, Counter of rows without taken_at, {store_url: taken_at}"""
+    """-> header, Counter of rows without taken_at, {store_url: taken_at}.
+    The last two files read are kept, so a day is not parsed twice in a row (big niches)."""
+    st = os.stat(path)
+    key = (os.path.abspath(path), st.st_size, st.st_mtime_ns)
+    if key in _CACHE:
+        h, rows, times = _CACHE[key]
+        return h, Counter(rows), dict(times)
+    res = _read(path)
+    if len(_CACHE) >= 2:
+        _CACHE.pop(next(iter(_CACHE)))
+    _CACHE[key] = res
+    h, rows, times = res
+    return h, Counter(rows), dict(times)
+
+
+def _read(path):
     with gzip.open(path, "rt", encoding="utf-8", newline="") as f:
         r = csv.reader(f)
         header = next(r)
