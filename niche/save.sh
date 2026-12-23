@@ -9,7 +9,11 @@ git config --global user.email "41898282+github-actions[bot]@users.noreply.githu
 if [ -z "${NO_DB:-}" ] && [ -f db-out/storewatch.db.gz ] && [ -n "${R2_ACCESS_KEY_ID:-}" ]; then
   ( set +e
     N="${DB_BRANCH:-db-${NICHE}}"; N="${N#db-}"; T=$(mktemp -d)
-    gunzip -c db-out/storewatch.db.gz > "$T/s.db" && { python3 tools/r2_slim.py "$T/s.db" "$N" >/dev/null; gzip -6 -c "$T/s.db" > "$T/s.gz"; }
+    gunzip -c db-out/storewatch.db.gz > "$T/s.db" && { python3 tools/r2_slim.py "$T/s.db" "$N" >/dev/null
+      # 23.12.2026 (Eduard: «Да, делай»): the R2 copy keeps only the last day; history is in R2 as changes.
+      # Pilot niches first (PILOT=1); the git database keeps its 30 days.
+      [ "${PILOT:-}" = "1" ] && python3 tools/r2_keep.py "$T/s.db" 2
+      gzip -6 -c "$T/s.db" > "$T/s.gz"; }
     KEY="db/$N/storewatch.db.gz"; NEW=$(stat -c %s "$T/s.gz" 2>/dev/null || echo 0)
     TOT=$(bash niche/r2.sh total 2>/dev/null); OLD=$(bash niche/r2.sh size "$KEY" 2>/dev/null)
     if [ "$NEW" -gt 0 ] && [ -n "$TOT" ]; then
