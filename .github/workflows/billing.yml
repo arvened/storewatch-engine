@@ -9,7 +9,12 @@ on:
   schedule:
     - cron: "*/15 5-20 * * *"   # every 15 minutes, 07:00-22:45 Kyiv: an order gets its invoice within the hour
     - cron: "17 21,1 * * *"     # and twice at night
-  workflow_dispatch:
+  workflow_dispatch:          # the Cloudflare clock (cloudflare/clock) starts it every 15 minutes; GitHub's schedule is a backup
+    inputs:
+      checks:
+        description: "Also check the bank token, the bank details and send a test email"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -64,16 +69,16 @@ jobs:
           echo "present:$ok"
           echo "missing:${miss:- none}"
           [ "$BILLING_LIVE" = "yes" ] && echo "mode: LIVE" || echo "mode: TEST (emails only to BILLING_TEST_TO)"
-      - name: Bank check (read only, manual runs)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Bank check (read only, checks run)
+        if: inputs.checks
         env:
           DATA_DIR: data
           MONO_TOKEN: ${{ secrets.MONO_TOKEN }}
         run: |
           python engine/billing/billing.py monocheck || true
           sleep 65    # monobank allows one request per minute
-      - name: Bank details readable? (manual runs, field names only)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Bank details readable? (checks run, field names only)
+        if: inputs.checks
         env:
           DATA_DIR: data
           INVOICE_NAME: ${{ secrets.INVOICE_NAME }}
@@ -82,8 +87,8 @@ jobs:
           INVOICE_BANK_SEPA: ${{ secrets.INVOICE_BANK_SEPA }}
           INVOICE_BANK_SWIFT: ${{ secrets.INVOICE_BANK_SWIFT }}
         run: python engine/billing/billing.py bankcheck || true
-      - name: Test email (manual runs)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Test email (checks run)
+        if: inputs.checks
         env:
           DATA_DIR: data
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
