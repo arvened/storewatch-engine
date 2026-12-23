@@ -10,6 +10,8 @@ const REPO = "arvened/storewatch-engine";
 const JOBS = {
   "7 2 * * *":  { workflow: "collect-all.yml",    inputs: { mode: "run", auto: "1" } },
   "47 4 * * *": { workflow: "coffee-markets.yml", inputs: { auto: "1" } },
+  // orders from order.eupriceindex.com get their invoice within ~15 minutes, 07:00-22:45 Kyiv (23.12.2026)
+  "*/15 5-20 * * *": { workflow: "billing.yml", inputs: {} },
 };
 
 async function dispatch(token, job) {
@@ -33,7 +35,7 @@ export default {
     console.log(await dispatch(env.GITHUB_TOKEN, job));
   },
   async fetch() {
-    return new Response("EU Price Index clock. Starts daily collections at 02:07 and 04:47 UTC.\n",
+    return new Response("EU Price Index clock. Starts daily collections at 02:07 and 04:47 UTC and the billing check every 15 minutes, 05:00-20:45 UTC.\n",
       { headers: { "content-type": "text/plain" } });
   },
 };

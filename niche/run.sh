@@ -78,6 +78,12 @@ STATUS=0
   fi
   gzip -c "$STOREWATCH_DB" > "$DB_DIR/.db-tmp.gz" && mv "$DB_DIR/.db-tmp.gz" "$DB_DIR/storewatch.db.gz" \
     && echo "$DAY" > "$DB_DIR/saved_day"
+  # Price outlier bound (Eduard «Применить оба в ветке», 23.12.2026): opt-in per niche ("outlier": X in the
+  # registry, first tea): rows at >= X times their old or previous price move to quarantine (never deleted).
+  if [ -n "${OUTLIER_X:-}" ] && [ -s "$DATA_DIR/history/$NICHE/$DAY.csv.gz" ]; then
+    python niche/outlier.py "$DATA_DIR/history/$NICHE" "$DATA_DIR/quarantine/$NICHE" "$DAY" --x "$OUTLIER_X" \
+      || echo "outlier bound failed: $? (history left as exported)"
+  fi
   # Opt-in per niche (GTIN_COMPARE=1): barcodes from Shopify product pages, with a time cap that ends
   # 15 min before the workflow's hard stop (LIMIT_MIN+20). Found barcodes reach the history next day.
   if [ "${GTIN_COMPARE:-}" = "1" ]; then
