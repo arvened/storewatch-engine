@@ -70,7 +70,7 @@ jobs:
           git remote set-url origin "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git"
           B="duet/r2-stats-$DAY"
           git checkout -q -b "$B"
-          git add "status/r2-stats-$DAY.json"
+          git add --sparse "status/r2-stats-$DAY.json"
           git commit -q -m "R2 vs git numbers for $DAY (read-only check)"
           git push -q -f origin "HEAD:refs/heads/$B"
 
