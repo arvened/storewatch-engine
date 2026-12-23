@@ -23,8 +23,8 @@ import sys
 from collections import Counter
 
 csv.field_size_limit(min(sys.maxsize, 2 ** 31 - 1))
-REASONS = ("stale", "zero", "collapse", "jump")
-LABEL = {"stale": "старые", "zero": "цена 0", "collapse": "обвал", "jump": "скачок"}
+REASONS = ("stale", "zero", "collapse", "jump", "outlier")    # outlier: niche/outlier.py (tea first, 23.12.2026)
+LABEL = {"stale": "старые", "zero": "цена 0", "collapse": "обвал", "jump": "скачок", "outlier": "выброс x100"}
 
 
 def count_rows(path):
