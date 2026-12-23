@@ -69,6 +69,13 @@ STATUS=0
   else
     python -m storewatch export --market "$NICHE" --gtin --csv "$DATA_DIR/history/$NICHE/$DAY.csv.gz"
   fi
+  # Gate checklist (Eduard «Все пять», 23.12.2026): pilot niches move stale, zero-price, collapsed-shop and
+  # ±40% jump rows from the day's history to quarantine/<niche>/<day>.csv.gz (moved, never deleted).
+  # All niches only after a night with a clean archive control (rule 21.12.2026).
+  if [ "${PILOT:-}" = "1" ] && [ -s "$DATA_DIR/history/$NICHE/$DAY.csv.gz" ]; then
+    python niche/quarantine.py "$DATA_DIR/history/$NICHE" "$DATA_DIR/quarantine/$NICHE" "$DAY" \
+      || echo "quarantine failed: $? (history left as exported)"
+  fi
   gzip -c "$STOREWATCH_DB" > "$DB_DIR/.db-tmp.gz" && mv "$DB_DIR/.db-tmp.gz" "$DB_DIR/storewatch.db.gz" \
     && echo "$DAY" > "$DB_DIR/saved_day"
   # Opt-in per niche (GTIN_COMPARE=1): barcodes from Shopify product pages, with a time cap that ends

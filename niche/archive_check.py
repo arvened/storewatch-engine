@@ -82,6 +82,27 @@ def check(registry, usage, saved, history_dir, today, expect_r2=False, only=None
     return checked, gaps
 
 
+def write_gate(path, registry, only, gap_niches, today):
+    """Publish gate (Eduard «Все пять», 23.12.2026): every archive check of the day is appended to one
+    JSON file; niche/publish_gate.py lets the public pages update only when the last full check, corrected
+    by the later partial runs (automatic retry, manual "only"), leaves no gap."""
+    checked = [e["id"] for e in registry.get("niches", [])
+               if e.get("on", True) and (not only or e["id"] in only)]
+    entries = []
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                entries = json.load(f).get("checks", [])
+        except (OSError, ValueError):
+            entries = []
+    entries.append({"at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
+                    "kind": "partial" if only else "full", "checked": checked, "gaps": sorted(gap_niches),
+                    "run": os.environ.get("GITHUB_RUN_ID", "")})
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"day": today.isoformat(), "checks": entries}, f, ensure_ascii=False, indent=1)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--registry", required=True)
@@ -95,6 +116,7 @@ def main(argv=None):
     ap.add_argument("--only", default="", help="space separated niche codes (retry run)")
     ap.add_argument("--retry-note", default="", help="line added to the section, e.g. that a retry was started")
     ap.add_argument("--list-file", default="", help="write the gap niche codes here (never to the public log)")
+    ap.add_argument("--gate-file", default="", help="append this check to status/gate/<day>.json (publish gate)")
     a = ap.parse_args(argv)
     with open(a.registry, encoding="utf-8") as f:
         registry = json.load(f)
@@ -120,6 +142,8 @@ def main(argv=None):
     if a.list_file:
         with open(a.list_file, "w", encoding="utf-8") as f:
             f.write(" ".join(niches))
+    if a.gate_file:
+        write_gate(a.gate_file, registry, only, niches, today)
     tok, chat = os.environ.get("TELEGRAM_BOT_TOKEN", ""), os.environ.get("TELEGRAM_CHAT_ID", "")
     if a.telegram and tok and chat and gaps:
         text = f"АРХИВ {today:%d.%m}: пропуски в {len(niches)} нишах: " + ", ".join(niches)
