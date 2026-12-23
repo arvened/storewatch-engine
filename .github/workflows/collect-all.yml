@@ -349,7 +349,14 @@ jobs:
           # schedule-aware: a niche on "every": N counts as a gap only when it was due (decision 21.12.2026)
           python niche/archive_check.py --registry data/niches.json --usage data/usage.csv \
             --saved data/status/saved.csv --history data/history --out data/status/latest.md \
-            ${R2_ACCESS_KEY_ID:+--expect-r2} --only "$ONLY" --list-file "$RUNNER_TEMP/gap_niches.txt"
+            ${R2_ACCESS_KEY_ID:+--expect-r2} --only "$ONLY" --list-file "$RUNNER_TEMP/gap_niches.txt" \
+            --gate-file "data/status/gate/$(date -u +%F).json"
+      - name: Quarantine and gate metrics (checklist 23.12.2026; counts per niche, private)
+        if: github.event.inputs.mode != 'check'
+        continue-on-error: true
+        run: |
+          python niche/gate_metrics.py --registry data/niches.json --history data/history \
+            --quarantine data/quarantine --usage data/usage.csv --out data/status/latest.md
       - name: Automatic retry, once a day, of the niches that were not saved (decision 21.12.2026)
         id: retry
         if: steps.archive.outputs.gaps != '0' && steps.archive.outputs.gaps != '' && github.event.inputs.retry != '1' && github.event.inputs.only == '' && github.event.inputs.mode != 'check'

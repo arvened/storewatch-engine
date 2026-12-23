@@ -9,9 +9,19 @@ Matching per brand:
      word sets overlap by >= 0.75 (Jaccard).
 Prices are compared only in EUR shops together; PLN, CZK, SEK, DKK, HUF, RON shops only inside their country.
 """
-import json, re, sqlite3, sys, unicodedata
+import datetime, json, os, re, sqlite3, sys, unicodedata
 from collections import defaultdict
 from urllib.parse import urlparse
+
+
+def fresh_since():
+    """Freshness gate (Eduard's gate checklist «Все пять», 23.12.2026): with MAX_AGE_DAYS=N a shop whose newest
+    good snapshot is older than N days is left out of the public pages instead of showing old prices.
+    Not set or 0 = off (as before). Returns the ISO cut-off; '' (off) is below every date."""
+    n = int(os.environ.get("MAX_AGE_DAYS") or 0)
+    if n <= 0:
+        return ""
+    return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=n)).replace(microsecond=0).isoformat()
 
 TLD_CC = {"de": "DE", "at": "AT", "pl": "PL", "fr": "FR", "it": "IT", "es": "ES", "nl": "NL", "be": "BE",
           "cz": "CZ", "sk": "SK", "se": "SE", "dk": "DK", "fi": "FI", "pt": "PT", "ie": "IE", "hu": "HU",
@@ -152,7 +162,8 @@ def load(pairs):
         c = sqlite3.connect(db)
         stores = {u for (u,) in c.execute("select url from stores where active=1 and market=?", (market,))}
         latest = {}
-        for sid, url in c.execute("select id, store_url from snapshots where status='ok' order by taken_at"):
+        for sid, url in c.execute("select id, store_url from snapshots where status='ok' and taken_at >= ? "
+                                  "order by taken_at", (fresh_since(),)):
             if url in stores:
                 latest[url] = sid
         for url, sid in latest.items():

@@ -4,12 +4,24 @@ name: Public niche pages (pet food, beauty)
 # and the brand lookup check.eupriceindex.com from every non-adult niche database.
 # Output: pages/petfood/index.json + index.html in the private data repo; the Worker eupriceindex-petfood serves it.
 # Aggregates only (country index, segments, brands); no shop names, no single-shop prices in the page or the log.
+#
+# Publish gate (Eduard's gate checklist «Все пять», 23.12.2026): the pages are rebuilt only when today's
+# archive control is clean (after the automatic retry) and today's R2 check, if it ran, matched
+# (niche/publish_gate.py). Otherwise yesterday's pages stay. A manual run with force=1 skips the gate
+# (only on Eduard's word «публикуй»).
 
 on:
+  workflow_run:
+    workflows: ["Collect all niches"]     # right after the night run and after the automatic retry
+    types: [completed]
   schedule:
-    - cron: "37 11 * * *"     # after the nightly collection
+    - cron: "37 11 * * *"     # fallback if the run trigger is skipped
     - cron: "37 17 * * *"     # second try if the collection ran late
   workflow_dispatch:
+    inputs:
+      force:
+        description: "1 = rebuild even if the gate is closed (only on Eduard's «публикуй»)"
+        default: ""
 
 permissions:
   contents: read
@@ -20,6 +32,9 @@ concurrency:
 
 env:
   DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+  # Freshness gate (checklist 23.12.2026): a shop whose newest good snapshot is older than N days is left out
+  # of the pages. 0 = off. Switching it on changes the published numbers, so only on Eduard's «публикуй».
+  MAX_AGE_DAYS: "0"
 
 jobs:
   build:
@@ -34,7 +49,18 @@ jobs:
           repository: ${{ env.DATA_REPO }}
           token: ${{ secrets.DATA_TOKEN }}
           path: data
+      - name: Publish gate - archive clean, R2 matched? (checklist 23.12.2026)
+        id: gate
+        env:
+          FORCE: ${{ github.event.inputs.force }}
+        run: |
+          python3 engine/niche/publish_gate.py --status data/status
+          if [ "$FORCE" = "1" ]; then echo "force=1: gate skipped on Eduard's word"; echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Gate closed - pages stay as they are
+        if: steps.gate.outputs.ok != 'true'
+        run: echo "::notice::Pages not rebuilt - ${{ steps.gate.outputs.reason }}. Details in status/latest.md (Архив) and status/history-r2.md."
       - name: Get databases
+        if: steps.gate.outputs.ok == 'true'
         working-directory: data
         run: |
           set -e
@@ -47,6 +73,7 @@ jobs:
           done
           ls -la /tmp/db
       - name: ECB rates
+        if: steps.gate.outputs.ok == 'true'
         run: |
           python3 - <<'PY' >> "$GITHUB_ENV" || echo "::warning::no ECB rates, non-euro countries left out"
           import json, re, urllib.request
@@ -56,14 +83,17 @@ jobs:
           PY
           grep RATES "$GITHUB_ENV" || true
       - name: Build pet food page
+        if: steps.gate.outputs.ok == 'true'
         run: |
           NICHE=petfood python3 engine/tools/pet_index.py data/pages/petfood \
             $(for f in /tmp/db/pet-??.db; do case "$f" in *-us.db|*-br.db|*-mx.db) continue;; esac; n=$(basename "$f" .db); echo "$f:$n"; done)
       - name: Build beauty page
+        if: steps.gate.outputs.ok == 'true'
         run: |
           NICHE=cosmetics python3 engine/tools/pet_index.py data/pages/beauty \
             $(for f in /tmp/db/cosmetics-??.db /tmp/db/kbeauty.db /tmp/db/perfume.db; do case "$f" in *-us.db|*-br.db|*-mx.db) continue;; esac; [ -f "$f" ] && echo "$f:$(basename "$f" .db)"; done)
       - name: Build brand lookup (check.eupriceindex.com)
+        if: steps.gate.outputs.ok == 'true'
         run: |
           args=$(python3 - <<'PY'
           import json, os
@@ -82,6 +112,7 @@ jobs:
           )
           python3 engine/tools/brand_index.py data/pages/brands $args
       - name: Save
+        if: steps.gate.outputs.ok == 'true'
         working-directory: data
         run: |
           git config user.name "eupriceindex-bot"

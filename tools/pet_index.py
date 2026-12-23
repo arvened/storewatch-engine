@@ -106,7 +106,8 @@ def load(pairs):
         c = B.sqlite3.connect(db)
         stores = {u for (u,) in c.execute("select url from stores where active=1 and market=?", (market,))}
         latest = {}
-        for sid, url in c.execute("select id, store_url from snapshots where status='ok' order by taken_at"):
+        for sid, url in c.execute("select id, store_url from snapshots where status='ok' and taken_at >= ? "
+                                  "order by taken_at", (B.fresh_since(),)):
             if url in stores:
                 latest[url] = sid
         for url, sid in latest.items():
