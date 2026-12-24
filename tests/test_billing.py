@@ -190,6 +190,90 @@ class Billing(unittest.TestCase):
         self.assertRaises(bl.Partly, bl.steps, lambda: 1 / 0, lambda: ran.append(1))
         self.assertEqual(ran, [1])
 
+    # --- found by the independent check of 24.12.2026 ---
+    def test_countries_written_as_words(self):
+        self.assertEqual(bl.read_countries("Germany, France"), (["DE", "FR"], []))
+        self.assertEqual(bl.read_countries("PL; Österreich and Czech Republic"), (["AT", "CZ", "PL"], []))
+        self.assertEqual(bl.read_countries("all EU countries"), ([], []))
+        self.assertEqual(bl.read_countries("Benelux"), ([], ["benelux"]))
+
+    def test_things_to_look_at_reach_the_status_file(self):
+        self.order(brands="Aaa, Bbb", countries="Benelux")
+        bl.intake()
+        bl.status_file()
+        text = open(os.path.join(bl.B, "status-test.md")).read()
+        self.assertIn("countries not understood: Benelux (report covers all)", text)
+        self.assertIn("not included: Bbb", text)
+
+    def test_double_click_is_one_invoice(self):
+        self.order("a.json")
+        self.order("b.json", received_at="2026-12-21T10:00:20Z")
+        self.order("c.json", received_at="2026-12-21T10:01:00Z", brands="Other")
+        bl.intake()
+        self.assertEqual([c["brands"] for c in bl.load("clients.json", [])], [["Ronnefeldt"], ["Other"]])
+        self.assertEqual(len(self.outbox()), 2)
+
+    def test_payment_in_two_parts(self):
+        self.live_paid([(10000, "EPI-2027-001"), (9900, "EPI-2027-001")])
+        self.assertEqual(bl.load("clients.json", [])[0]["status"], "active")
+
+    def test_bank_is_asked_again_after_a_part(self):
+        self.live_paid([(10000, "EPI-2027-001")])
+        self.assertEqual(bl.load("clients.json", [])[0]["status"], "invoiced")
+        self.pay([(9900, "EPI-2027-001")], first=1)
+        self.assertEqual(bl.load("clients.json", [])[0]["status"], "active")
+
+    def test_payment_without_number_is_shown(self):
+        self.live_paid([(19900, "Teehaus GmbH, price reports")])
+        bl.status_file()
+        text = open(os.path.join(bl.B, "status.md")).read()
+        self.assertIn("PAYMENT WITHOUT AN INVOICE NUMBER: 2027-01-04, 199.00 EUR", text)
+        self.assertNotIn("price reports", text)
+
+    def pay(self, lines, first=0):
+        os.environ["MONO_TOKEN"] = "x"
+        its = [{"id": f"p{first + i}", "time": 1799056800, "amount": a, "_cur": "EUR", "description": d} for i, (a, d) in enumerate(lines)]
+        with mock.patch.object(bl, "statements", lambda: its):
+            bl.payments()
+
+    def live_paid(self, lines):
+        os.environ["BILLING_LIVE"] = "yes"
+        self.order()
+        bl.intake()
+        self.pay(lines)
+
+    def test_late_renewal_buys_a_full_month(self):
+        self.live_paid([(19900, "EPI-2027-001")])                 # paid until 10 February
+        bl.TODAY = date(2027, 2, 3)
+        bl.renew()
+        self.assertTrue(any("continue without a break" in m["textContent"] for m in self.outbox()))
+        bl.TODAY = date(2027, 3, 19)
+        bl.renew()
+        self.assertEqual(bl.load("clients.json", [])[0]["status"], "lapsed")
+        it = {"id": "late", "time": 1805450400, "amount": 19900, "_cur": "EUR", "description": "EPI-2027-002"}     # 19 March
+        with mock.patch.object(bl, "statements", lambda: [it]):
+            bl.payments()
+        bl.renew()
+        c = bl.load("clients.json", [])[0]
+        self.assertEqual((c["status"], c["paid_until"], len(c["invoices"])), ("active", "2027-04-21", 2))
+
+    def test_live_without_mail_key_is_a_failure(self):
+        os.environ["BILLING_LIVE"] = "yes"
+        for k in ("BILLING_DRY", "BREVO_API_KEY"):
+            os.environ.pop(k, None)
+        self.order()
+        self.assertRaises(bl.Partly, bl.intake)
+        self.assertEqual(bl.load("clients.json", [])[0]["status"], "ordered")
+
+    def test_unknown_brand_does_not_ask_for_everything(self):
+        os.makedirs(os.path.join(self.tmp, "pages", "brands"))
+        with open(os.path.join(self.tmp, "pages", "brands", "index.json"), "w") as f:
+            json.dump({"brands": []}, f)
+        self.paid()
+        p = os.path.join(self.tmp, "needs.txt")
+        bl.needs(p)
+        self.assertEqual(open(p).read(), "")
+
     # --- weekly reports ---
     def reports_env(self, build):
         with open(os.path.join(self.tmp, "niches.json"), "w") as f:

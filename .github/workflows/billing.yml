@@ -59,7 +59,7 @@ jobs:
           INVOICE_BANK_SWIFT: ${{ secrets.INVOICE_BANK_SWIFT }}
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           MONO_TOKEN: ${{ secrets.MONO_TOKEN }}
-          BILLING_TEST_TO: ${{ vars.BILLING_TEST_TO }}
+          BILLING_TEST_TO: ${{ secrets.BILLING_TEST_TO || vars.BILLING_TEST_TO }}   # as a secret it is hidden in the public log
           BILLING_LIVE: ${{ vars.BILLING_LIVE }}
         run: |
           ok=""; miss=""
@@ -92,7 +92,7 @@ jobs:
         env:
           DATA_DIR: data
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
-          BILLING_TEST_TO: ${{ vars.BILLING_TEST_TO }}
+          BILLING_TEST_TO: ${{ secrets.BILLING_TEST_TO || vars.BILLING_TEST_TO }}   # as a secret it is hidden in the public log
           BILLING_FROM: ${{ vars.BILLING_FROM }}
           BILLING_REPLY_TO: ${{ vars.BILLING_REPLY_TO }}
         run: python engine/billing/billing.py mailtest || true
@@ -107,7 +107,7 @@ jobs:
           INVOICE_BANK_SEPA: ${{ secrets.INVOICE_BANK_SEPA }}
           INVOICE_BANK_SWIFT: ${{ secrets.INVOICE_BANK_SWIFT }}
           BILLING_LIVE: ${{ vars.BILLING_LIVE }}
-          BILLING_TEST_TO: ${{ vars.BILLING_TEST_TO }}
+          BILLING_TEST_TO: ${{ secrets.BILLING_TEST_TO || vars.BILLING_TEST_TO }}   # as a secret it is hidden in the public log
           BILLING_FROM: ${{ vars.BILLING_FROM }}
           BILLING_REPLY_TO: ${{ vars.BILLING_REPLY_TO }}
           TERMS_URL: ${{ vars.TERMS_URL }}

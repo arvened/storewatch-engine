@@ -65,7 +65,7 @@ jobs:
           set -e
           mkdir -p /tmp/db
           for n in $(git ls-remote --heads origin | grep 'refs/heads/db-' | sed 's#.*refs/heads/db-##' | grep -vE '^(eu-adult|clients|green|pl-toys|coffee)'); do
-            grep -qxF -e "$n" -e '*' /tmp/needs.txt || continue
+            grep -qxF -e "$n" /tmp/needs.txt || continue
             git fetch -q --depth 1 origin "db-$n:refs/remotes/origin/db-$n"
             files=$(git ls-tree --name-only "origin/db-$n" | grep '^storewatch.db.gz' | sort)
             [ -n "$files" ] || continue
@@ -88,7 +88,7 @@ jobs:
           DATA_DIR: data
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           BILLING_LIVE: ${{ vars.BILLING_LIVE }}
-          BILLING_TEST_TO: ${{ vars.BILLING_TEST_TO }}
+          BILLING_TEST_TO: ${{ secrets.BILLING_TEST_TO || vars.BILLING_TEST_TO }}   # as a secret it is hidden in the public log
           BILLING_FROM: ${{ vars.BILLING_FROM }}
           BILLING_REPLY_TO: ${{ vars.BILLING_REPLY_TO }}
           BILLING_REPORT_TEST: ${{ inputs.test_brand }}

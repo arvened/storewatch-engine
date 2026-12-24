@@ -43,6 +43,11 @@ class Detect(unittest.TestCase):
     def test_other_product_under_the_same_id(self):
         self.assertEqual(run(offer(100, "2027-01-01"), offer(30, "2027-01-02", "Rose 10 ml")), [[], []])
 
+    def test_renamed_product_of_the_same_size(self):
+        o = lambda price, day, name, size: {"k": {**offer(price, day, name)["k"], "size": size}}
+        self.assertEqual(run(o(100, "2027-01-01", "Rose 50 ml", "50ml"), o(70, "2027-01-02", "Rose EDP 50 ml", "50ml")), [[], [30]])
+        self.assertEqual(run(o(100, "2027-01-01", "Rose 100 ml", "100ml"), o(70, "2027-01-02", "Rose 50 ml", "50ml")), [[], []])
+
     def test_more_than_half_is_marked(self):
         _, st = A.detect({}, offer(100, "2027-01-01"))
         self.assertTrue(A.detect(st, offer(23, "2027-01-02"))[0][0]["check"])
@@ -56,7 +61,7 @@ class Db(unittest.TestCase):
         self.c.executescript("""create table stores(url, platform, active, market);
             create table snapshots(id integer primary key, store_url, taken_at, status);
             create table variants(snapshot_id, variant_id, product_title, variant_title, vendor, handle, price,
-                                  compare_at_price, available, gtin);""")
+                                  compare_at_price, available, gtin, tags default '');""")
 
     def shop(self, url, days, platform="shopify"):
         """days: {day: [(variant, title, vendor, price, in stock)]}"""
@@ -64,7 +69,7 @@ class Db(unittest.TestCase):
         for day, items in days.items():
             sid = self.c.execute("insert into snapshots(store_url,taken_at,status) values(?,?,'ok')", (url, day + "T05:00")).lastrowid
             for v, t, b, p, a in items:
-                self.c.execute("insert into variants values(?,?,?,?,?,?,?,?,?,?)", (sid, v, t, "Default Title", b, f"h{v}", p, None, a, ""))
+                self.c.execute("insert into variants(snapshot_id,variant_id,product_title,variant_title,vendor,handle,price,compare_at_price,available,gtin) values(?,?,?,?,?,?,?,?,?,?)", (sid, v, t, "Default Title", b, f"h{v}", p, None, a, ""))
         self.c.commit()
 
     def test_read(self):

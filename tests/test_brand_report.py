@@ -63,7 +63,7 @@ class Build(unittest.TestCase):
     def test_report_and_table(self):
         rows = [row("a.it", "IT", 40), row("b.de", "DE", 100), row("c.fr", "FR", 110), row("d.es", "ES", 105),
                 row("a.it", "IT", 70, "Acme Rose Noir Eau de Parfum 100 ml tester")]
-        with mock.patch.object(R.P, "load", return_value=rows):
+        with mock.patch.object(R.D, "load", return_value=(rows, {})):
             page, table, summ = R.build("Acme", [], day="2026-12-24")
             self.assertIn("Unusual prices", page)
             self.assertEqual((summ["products_compared"], summ["unusual"]), (1, 1))
@@ -77,7 +77,7 @@ class Build(unittest.TestCase):
                 self.assertIn("Prices up: 0", R.build("Acme", [], prev=p, day="2026-12-31")[0])
 
     def test_unknown_brand(self):
-        with mock.patch.object(R.P, "load", return_value=[]):
+        with mock.patch.object(R.D, "load", return_value=([], {})):
             self.assertEqual(R.build("Nobody", [])[2]["offers"], 0)
 
     def test_internal_prefix_is_not_shown(self):
@@ -93,6 +93,63 @@ class Build(unittest.TestCase):
                 insert into variants values(1, 'ProductGroup 1000014421 Rinti Kennerfleisch 800 g', '', 'Rinti', 3.5, 0, 1, '');""")
             c.commit(); c.close()
             self.assertEqual(R.P.load([p + ":pet-de"])[0][9], "Rinti Kennerfleisch 800 g")
+
+
+class Independent(unittest.TestCase):
+    """Faults found by the independent check of 24.12.2026."""
+    P100 = "Eau de Parfum 100 ml"
+
+    def test_parts_of_a_perfume_line_stay_apart(self):
+        t = lambda n: f"Parfums Acme {n} {self.P100}"
+        rows = [row("a.it", "IT", 285, t("Delina")), row("b.de", "DE", 330, t("Delina Exclusif")),
+                row("c.fr", "FR", 335, "Delina EXKLUSIF Acme 100ml EDP"), row("d.es", "ES", 290, "Acme - Delina La Rosée 100 ml"),
+                row("e.nl", "NL", 280, "Delina, Apa de Parfum, Femei - 100ml")]
+        got = sorted(sorted(r[7] for r in p) for p in R.D.perfume_parts(rows))
+        self.assertEqual(got, [[280, 285], [290], [330, 335]])
+
+    def test_barcode_joins_other_spelling_but_not_exclusif(self):
+        g = "3700578500000"
+        rows = [row("a.it", "IT", 1, f"Acme Intense Cafe Ristretto {self.P100}", gtin=g),
+                row("b.de", "DE", 2, "Acme Ristretto Intense Cafe Kaffeeduft 100 ml", gtin=g),
+                row("c.fr", "FR", 3, "Acme Ristretto Exclusif 100 ml", gtin=g)]
+        self.assertEqual(sorted(len(p) for p in R.D.perfume_parts(rows)), [1, 2])
+
+    def test_cheap_shop_is_not_taken_for_euros(self):
+        t = lambda b, n: f"{b} {n} Eau de Parfum 100 ml"
+        def rows(b, eu, ro):
+            return [(b, *r[1:]) for n in ("Rose", "Oud", "Musk", "Vanilla") for r in
+                    (row("a.it", "IT", eu, t(b, n)), row("b.de", "DE", eu, t(b, n)), row("c.ro", "RO", ro, t(b, n)))]
+        with mock.patch.dict(R.P.RATES, {"RON": 5.0}):
+            mine = rows("acme", 300, 62)                           # looks like euros divided by five
+            self.assertEqual(set(R.euro_shops(mine)), {"https://c.ro"})
+            normal, euros = rows("other", 30, 28), rows("other", 30, 6)
+            self.assertEqual(R.euro_shops(mine, True, lambda u: normal), {})      # other brands normal: really lei
+            self.assertEqual(set(R.euro_shops(mine, True, lambda u: euros)), {"https://c.ro"})
+
+    def test_brand_names(self):
+        c = lambda b: R.D.core(B.norm_brand(b))
+        self.assertEqual({c("Montale"), c("MONTALE PARIS"), c("Montale Parfums")}, {"montale"})
+        self.assertEqual({c("Parfums de Marly"), c("Parfum de Marly"), c("Parfums De Marly Paris")}, {"de marly"})
+        self.assertEqual(c("Paris"), "paris")
+
+    def test_whose_offer_and_which_kind(self):
+        import sqlite3
+        c = sqlite3.connect(":memory:")
+        c.executescript("""create table stores(url, market); insert into stores values('https://fragrancepassion.fr', 'perfume');
+            create table variants(snapshot_id, variant_id, product_title, variant_title, vendor, handle, tags, price,
+                                  compare_at_price, available, gtin);""")
+        add = lambda i, title, vendor, handle="h", tags="", price=100, old=0: c.execute(
+            "insert into variants values(1,?,?,'',?,?,?,?,?,1,'')", (i, title, vendor, handle, tags, price, old))
+        add(1, "Rose 100 ml", "Montale Paris")
+        add(2, "Montale Oud 100 ml", "fragrancepassion.nantes")              # the shop's own name as the brand
+        add(3, "Inspirado en White Musk Montale 100 ml", "")
+        add(4, "Montale Cafe 100 ml (Scatolato)", "Montale", "cafe-100ml-tester")
+        add(5, "Montale Sapparot 100 ml", "Montale", old=13500)
+        add(6, "Montale Rose 10 ml", "Montale")
+        add(7, "Montale Rose 100 ml", "Lattafa")
+        add(8, "Montale Minta EDP", "Montale")
+        got = {v["id"]: (v["mark"], v["old"]) for v in R.D.variants(c, 1, "https://fragrancepassion.fr", "Montale")}
+        self.assertEqual(got, {1: ("", 0), 2: ("", 0), 4: ("tester", 0), 5: ("", 0), 6: ("sample", 0), 8: ("sample", 0)})
 
 
 if __name__ == "__main__":

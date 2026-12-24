@@ -7,7 +7,7 @@
   python billing/billing.py reports DB_DIR   weekly brand reports that are due (once per client, brand and week)
   python billing/billing.py alerts DB_DIR    price drops of more than 20% (plans with "alerts")
   python billing/billing.py daily DB_DIR     reports + alerts (what the scheduled job runs after the collection)
-  python billing/billing.py needs FILE       niche databases today's clients need, one id per line ("*" = all)
+  python billing/billing.py needs FILE       niche databases today's clients need, one id per line
 
 Private data lives ONLY in the private repo (DATA_DIR/billing/): clients.json, state.json, invoices/, reports/,
 status.md (for Claude's checks), errors.log. This code runs in a PUBLIC repository, so it prints counts only.
@@ -18,7 +18,7 @@ Safety switches (GitHub repository variables, not secrets):
   BILLING_DRY=1         never call Brevo; the emails are saved to DATA_DIR/billing/outbox/ instead.
 Secrets: BREVO_API_KEY, MONO_TOKEN, INVOICE_NAME, INVOICE_ADDRESS, INVOICE_TAX_ID, INVOICE_BANK_SEPA, INVOICE_BANK_SWIFT.
 """
-import base64, calendar, glob, json, os, re, sys, time, traceback, urllib.error, urllib.request
+import base64, calendar, glob, json, os, re, sys, time, traceback, unicodedata, urllib.error, urllib.request
 from datetime import date, datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -109,6 +109,8 @@ def send(to, subject, text, attachments=(), kind="mail"):
         msg["bcc"] = [{"email": COPY_TO}]
     if attachments:
         msg["attachment"] = [{"name": n, "content": base64.b64encode(b).decode()} for n, b in attachments]
+    if is_live and not env("BREVO_API_KEY") and env("BILLING_DRY") != "1":
+        raise RuntimeError("BREVO_API_KEY is missing: nothing can be sent")      # never pretend it was
     if env("BILLING_DRY") == "1" or not env("BREVO_API_KEY"):
         os.makedirs(os.path.join(B, "outbox"), exist_ok=True)
         fn = os.path.join(B, "outbox", f"{datetime.now(timezone.utc):%Y%m%d-%H%M%S}-{re.sub(r'[^A-Za-z0-9-]+', '-', kind)}-{len(os.listdir(os.path.join(B, 'outbox')))}.json")
@@ -136,6 +138,25 @@ def clean(v, n=200):
     return re.sub(r"[\x00-\x1f<>]", " ", str(v or "")).strip()[:n]
 
 
+COUNTRY = {}
+for _cc, _names in {"AT": "austria osterreich", "BE": "belgium belgie belgique", "BG": "bulgaria", "HR": "croatia", "CY": "cyprus",
+                    "CZ": "czechia czech", "DK": "denmark danmark", "EE": "estonia", "FI": "finland", "FR": "france",
+                    "DE": "germany deutschland", "GR": "greece", "HU": "hungary", "IE": "ireland", "IT": "italy italia",
+                    "LV": "latvia", "LT": "lithuania", "LU": "luxembourg", "MT": "malta", "NL": "netherlands holland nederland",
+                    "PL": "poland polska", "PT": "portugal", "RO": "romania", "SK": "slovakia", "SI": "slovenia",
+                    "ES": "spain espana", "SE": "sweden sverige"}.items():
+    COUNTRY.update({n: _cc for n in [_cc.lower(), *_names.split()]})
+
+
+def read_countries(text):
+    """'Germany, France' or 'DE FR' -> (['DE', 'FR'], words not understood). Nothing understood or 'all' = every country."""
+    ws = re.findall(r"[a-z]+", unicodedata.normalize("NFKD", str(text or "").lower()).encode("ascii", "ignore").decode())
+    fill = {"and", "of", "in", "the", "republic", "only", "und", "et", "all", "any", "every", "countries", "country", "eu", "europe", "european",
+            "union", "whole", "we", "you", "track", "your"}
+    found = sorted({COUNTRY[w] for w in ws if w in COUNTRY})
+    return ([] if {"all", "eu", "europe", "every"} & set(ws) else found), [w for w in ws if w not in COUNTRY and w not in fill]
+
+
 def valid_order(o):
     email = clean(o.get("email"), 120)
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-zA-Z]{2,}", email):
@@ -147,10 +168,16 @@ def valid_order(o):
     cc = clean(o.get("country"), 2).upper()
     if not re.fullmatch(r"[A-Z]{2}", cc):
         return None
+    countries, unread = read_countries(o.get("countries"))
+    check = []                                   # for status.md: what a person has to look at
+    if unread:
+        check.append(f"countries not understood: {clean(o.get('countries'), 80)} (report covers {', '.join(countries) or 'all'})")
+    if len(brands) > PLANS[plan]["brands"]:
+        check.append(f"brands beyond the plan, not included: {', '.join(brands[PLANS[plan]['brands']:])}")
     return {"company": clean(o["company"]), "address": clean(o.get("address"), 300), "country": cc,
             "vat": clean(o.get("vat"), 30), "email": email, "contact": clean(o.get("contact"), 80),
             "plan": plan, "brands": brands[:PLANS[plan]["brands"]],
-            "countries": sorted({c for c in re.findall(r"[A-Z]{2}", str(o.get("countries") or "").upper())}),
+            "countries": countries, "check": check,
             "note": clean(o.get("note"), 500), "ordered_at": clean(o.get("received_at"), 40)}
 
 
@@ -193,11 +220,13 @@ def issue_invoice(c, state, period_start=None):
     os.makedirs(os.path.join(B, "invoices"), exist_ok=True)
     pdf = os.path.join(B, "invoices", f"{no}.pdf")
     invoice_pdf.make(pdf, inv, c, bank_block(c["country"], s), s)
+    first = "Your weekly reports start on the Monday after we receive the payment."
+    again = f"It covers {period}. Your weekly reports continue without a break."
     text = (f"Hello{(' ' + c['contact']) if c.get('contact') else ''},\n\n"
             f"Thank you for choosing EU Price Index. Attached is invoice {no} for the {plan['label']} plan "
             f"(€{plan['price']} per month) for {', '.join(c['brands'])}.\n\n"
             f"Please pay by {inv['due']} by bank transfer and quote {no} as the payment reference. "
-            f"Your weekly reports start on the Monday after we receive the payment.\n\n"
+            f"{again if period_start else first}\n\n"
             f"Questions: just reply to this email.\n\nEU Price Index\nhttps://eupriceindex.com")
     inv["sent"] = send(c["email"], f"Invoice {no}: EU Price Index, {plan['label']} plan", text,
                        [(f"{no}.pdf", read_bytes(pdf))], kind=f"invoice {no}")
@@ -243,6 +272,14 @@ def try_invoice(c, clients, state, period_start=None):
     return bool(inv)
 
 
+def same_day(a, b):
+    try:
+        x, y = (datetime.fromisoformat(v.replace("Z", "+00:00")) for v in (a, b))
+        return abs((y - x).total_seconds()) < 86400
+    except (AttributeError, ValueError):
+        return False
+
+
 def intake():
     clients, state = load("clients.json", []), load("state.json", {})
     files = sorted(glob.glob(os.path.join(B, "inbox", "*.json")))
@@ -260,7 +297,12 @@ def intake():
             note(f"order {src} rejected: a required field is missing or wrong, see billing/rejected/")
             bad += 1
             continue
-        if not any(c.get("order_file") == src for c in clients):      # saved first, so an order is never lost
+        twin = next((c for c in clients if c["status"] in ("ordered", "invoiced") and c.get("order_file") != src
+                     and all(c.get(k) == o[k] for k in ("email", "plan", "brands", "company"))
+                     and same_day(c.get("ordered_at"), o["ordered_at"])), None)
+        if twin:
+            note(f"order {src} repeats the order of client {twin['id']} (sent twice): no second invoice")
+        elif not any(c.get("order_file") == src for c in clients):    # saved first, so an order is never lost
             o.update(id=f"c{len(clients) + 1:03d}", status="ordered", order_file=src)
             clients.append(o)
             save("clients.json", clients)
@@ -341,6 +383,8 @@ def apply_payment(clients, state, it):
                 continue
             got = it["amount"] / 100
             state["seen_payments"].append(it["id"])
+            if it["_cur"] == inv["currency"]:
+                got = inv["got"] = round(inv.get("got", 0) + got, 2)              # parts of one invoice add up
             if it["_cur"] != inv["currency"] or got < inv["amount"] * PAID_SHARE:
                 inv["status"] = "partial"
                 inv["received"] = f"{got:.2f} {it['_cur']}"
@@ -348,9 +392,8 @@ def apply_payment(clients, state, it):
                 return True
             paid_on = datetime.fromtimestamp(it["time"], timezone.utc).date()
             inv.update(status="paid", paid_on=paid_on.isoformat(), received=f"{got:.2f} {it['_cur']}")
-            if inv.get("period_start"):
-                start = date.fromisoformat(inv["period_start"])
-            else:
+            start = date.fromisoformat(inv["period_start"]) if inv.get("period_start") else None
+            if not start or paid_on >= start + timedelta(days=GRACE_DAYS):      # first month, or reports had stopped
                 start = paid_on + timedelta(days=(7 - paid_on.weekday()) % 7 or 7)   # the Monday after payment
             c["start"] = c.get("start") or start.isoformat()
             c["paid_until"] = (add_month(start) - timedelta(days=1)).isoformat()
@@ -359,6 +402,19 @@ def apply_payment(clients, state, it):
             inv["welcome_due"] = start.isoformat()            # sent by welcomes() once the payment is saved
             return True
     return False
+
+
+def remember_unmatched(state, items):
+    """Money that names no invoice of ours: date and amount go to status.md, a person decides. No names are kept."""
+    seen = set(state.get("seen_payments", []))
+    known = {u["id"] for u in state.setdefault("unmatched", [])}
+    for it in items:
+        if it["id"] not in seen and it["id"] not in known:
+            state["unmatched"].append({"id": it["id"], "date": datetime.fromtimestamp(it["time"], timezone.utc).date().isoformat(),
+                                       "amount": f"{it['amount'] / 100:.2f} {it['_cur']}"})
+            note(f"payment of {it['amount'] / 100:.2f} {it['_cur']} names no open invoice - Eduard decides")
+    lo = (TODAY - timedelta(days=45)).isoformat()
+    state["unmatched"] = [u for u in state["unmatched"] if u["date"] >= lo]
 
 
 def welcomes(clients):
@@ -385,11 +441,12 @@ def payments():
         print("payments: MONO_TOKEN not set - skipped")
         return
     clients, state = load("clients.json", []), load("state.json", {})
-    if not any(i["status"] == "open" for c in clients for i in c.get("invoices", [])):
+    if not any(i["status"] in ("open", "partial") for c in clients for i in c.get("invoices", [])):
         print("payments: no open invoices - bank not asked")
         return
     items = statements()
     matched = sum(apply_payment(clients, state, it) for it in items)
+    remember_unmatched(state, items)
     state["seen_payments"] = state.get("seen_payments", [])[-2000:]
     save("clients.json", clients)
     save("state.json", state)
@@ -435,6 +492,9 @@ def status_file():
                    if brand_niches(b) is None}) if os.path.exists(os.path.join(DATA, "pages", "brands", "index.json")) else []
     if lost:
         out += ["", f"Brands not in our brand index, check the data before the first report: {', '.join(lost)}"]
+    out += [""] + [f"CHECK {c['id']}: {x}" for c in clients for x in c.get("check", [])]
+    for u in load("state.json", {}).get("unmatched", []):
+        out.append(f"PAYMENT WITHOUT AN INVOICE NUMBER: {u['date']}, {u['amount']}")
     stuck = [f"{c['id']} ({c['tries']} tries)" for c in clients if c.get("tries")]
     if stuck:
         out += ["", f"INVOICE NOT SENT, needs a look: {', '.join(stuck)}"]
@@ -451,11 +511,12 @@ def brand_niches(brand):
         return None
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
     from brand_index import NICHE_LABEL
+    from brand_data import core
     from brandmatch import norm_brand
     with open(p, encoding="utf-8") as f:
         idx = json.load(f).get("brands", [])
-    want = norm_brand(brand)
-    labels = {b["niche"] for b in idx if norm_brand(b.get("brand", "")) == want}
+    want = core(norm_brand(brand))               # "Montale Paris" and "Montale Parfums" are Montale
+    labels = {b["niche"] for b in idx if core(norm_brand(b.get("brand", ""))) == want}
     if not labels:
         return None
     with open(os.path.join(DATA, "niches.json"), encoding="utf-8") as f:
@@ -515,11 +576,10 @@ def needs(path):
     brands = {b for c in active_clients() for b in c["brands"]} | ({env("BILLING_REPORT_TEST")} - {""})
     ids = set()
     for b in brands:
-        found = brand_niches(b)
-        ids |= found if found else {"*"}
+        ids |= brand_niches(b) or set()        # unknown brand: status.md says so; it must not stop the other clients
     with open(path, "w", encoding="utf-8") as f:
         f.write("".join(i + "\n" for i in sorted(ids)))
-    print(f"needs: {'all' if '*' in ids else len(ids)} databases")
+    print(f"needs: {len(ids)} databases")
 
 
 def report_done(folder):
@@ -610,10 +670,11 @@ def alerts(db_dir):
                 if os.path.exists(p):
                     with open(p, encoding="utf-8") as f:
                         old = json.load(f)
-                got, new = A.detect(old, A.read(brand_pairs(pairs, brand), brand, set(c.get("countries") or []) or None))
+                mine = brand_pairs(pairs, brand)
+                got, new = A.detect(old, A.read(mine, brand, set(c.get("countries") or []) or None))
                 states[p] = A.prune(new, TODAY)
                 if got:
-                    found[brand] = got
+                    found[brand] = A.fix_currency(got, mine, brand)
             if found:
                 total = sum(map(len, found.values()))
                 send(c["email"], f"Price drop alert: {', '.join(found)}, {TODAY:%d %b %Y}",

@@ -11,7 +11,7 @@ import csv, json, os, sqlite3, sys
 from datetime import date, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import brandmatch as B
+import brand_data as D
 import brand_report as R
 import price_alerts as A
 
@@ -36,13 +36,13 @@ def watch(pairs, brand):
     for pair in pairs:
         db, market = pair.rsplit(":", 1)
         con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-        for url, platform, sid, day in A.latest(con, market):
+        for url, platform, sid, day in D.latest(con, market):
             lo = (date.fromisoformat(day) - timedelta(days=DAYS)).isoformat()
             snaps = {}
             for s, at in con.execute("select id, taken_at from snapshots where store_url=? and status='ok' and taken_at>=? "
                                      "order by taken_at", (url, lo)):
                 snaps[at[:10]] = s                            # the last good reading of each day
-            last = {v[0]: v for v in A.variants(con, sid, brand)}
+            last = {v["id"]: v for v in D.variants(con, sid, url, brand)}
             if not last:
                 continue
             sums["shops"] += 1
@@ -53,10 +53,9 @@ def watch(pairs, brand):
             if out / total >= MAX_OUT:
                 sums["shops_mostly_out"] += 1
                 continue
-            seen = {d: {v[0]: v[5] for v in A.variants(con, s, brand)} for d, s in snaps.items()}
-            for vid, (_, full, handle, price, _, _, gtin) in last.items():
-                s, n, tk = B.parse(full, B.norm_brand(brand))
-                if R.kind((B.norm_brand(brand), url, "", gtin, s, n, tk, price, 0, full)) != "regular":
+            seen = {d: {v["id"]: v["in_stock"] for v in D.variants(con, s, url, brand)} for d, s in snaps.items()}
+            for vid, v in last.items():
+                if R.kind(D.row(brand, url, "", v)) != "regular":
                     continue
                 days = [(d, seen[d].get(vid)) for d in sorted(seen)]
                 state = shelf(days)
@@ -64,9 +63,9 @@ def watch(pairs, brand):
                 sums["out"] += state in ("out", "empty")
                 if state == "empty":
                     sums["empty"] += 1
-                    rows.append({"shop": R.shop(url), "country": B.country(url, market), "product": full[:120],
-                                 "last_in_stock": max(d for d, v in days if v), "read": day,
-                                 "link": A.link(url, platform, handle)})
+                    rows.append({"shop": R.shop(url), "country": D.country(url, market), "product": v["title"][:120],
+                                 "last_in_stock": max(d for d, x in days if x), "read": day,
+                                 "link": A.link(url, platform, v["handle"])})
         con.close()
     rows.sort(key=lambda r: (r["shop"], r["product"]))
     return rows, sums

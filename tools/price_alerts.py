@@ -11,7 +11,7 @@ import csv, io, os, sqlite3, sys
 from datetime import date, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import brandmatch as B
+import brand_data as D
 import brand_report as R
 import pet_index as P
 
@@ -21,72 +21,44 @@ WINDOW = 7                # days
 FIELDS = ["shop", "country", "product", "was_eur", "now_eur", "drop_pct", "was_read", "now_read", "check_first", "link"]
 
 
-def variants(con, sid, brand):
-    """Rows of one snapshot that belong to the brand (same rule as brand_report: brand field, else the title)."""
-    want = B.norm_brand(brand)
-    if not want:
-        return
-    seen = {}
-    for vid, title, vt, vendor, handle, price, comp, avail, gtin in con.execute(
-            "select variant_id, product_title, variant_title, vendor, handle, price, compare_at_price, available, gtin "
-            "from variants where snapshot_id=?", (sid,)):
-        k = (vendor or "").strip()
-        b = seen.get(k)
-        if b is None or not b:
-            b = seen[k] = B.norm_brand(P.clean_vendor(vendor, title))
-        if b != want:
-            if not (b in B.SKIP_BRAND or len(b) < 2):
-                continue
-            words = " " + " ".join(B.re.findall(r"[a-z0-9]+", B.unaccent((title or "").lower()))) + " "
-            if f" {want} " not in words:
-                continue
-        full = f"{title or ''} {'' if (vt or '').lower() in ('default title', 'default') else vt or ''}".strip()
-        full = B.re.sub(r"^\s*ProductGroup\s+\d+\s*", "", full)
-        if price and price > 0 and full and not P.junk_title(full):
-            yield vid, full, handle or "", float(price), comp or 0, bool(avail), (gtin or "").strip()
-
-
-def latest(con, market):
-    """[(shop url, platform, snapshot id, day read)] of active shops."""
-    stores = dict(con.execute("select url, platform from stores where active=1 and market=?", (market,)))
-    last = {}
-    for sid, url, at in con.execute("select id, store_url, taken_at from snapshots where status='ok' order by taken_at"):
-        if url in stores:
-            last[url] = (sid, at[:10])
-    return [(u, stores[u], *v) for u, v in last.items()]
-
-
 def link(url, platform, handle):
     return f"{url.rstrip('/')}/products/{handle}" if platform == "shopify" and handle else url
 
 
 def read(pairs, brand, countries=None):
-    want, rows, out = B.norm_brand(brand), [], {}
+    out = {}
     for pair in pairs:
         db, market = pair.rsplit(":", 1)
         con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-        for url, platform, sid, day in latest(con, market):
-            cc = B.country(url, market)
-            if countries and cc not in countries:
+        for url, platform, sid, day in D.latest(con, market):
+            cc = D.country(url, market)
+            rate = D.rate_of(cc)
+            if not rate or countries and cc not in countries:      # no ECB rate: left out, as in the report
                 continue
-            rate = P.RATES.get(P.CURRENCY[cc]) if cc in P.CURRENCY else 1
-            if not rate:
-                continue                                     # no ECB rate: left out, as in the report
-            for vid, full, handle, price, comp, avail, gtin in variants(con, sid, brand):
-                if not avail:
-                    continue
-                s, n, tk = B.parse(full, want)
-                row = (want, url, cc, gtin, s, n, tk, price / rate, comp / rate, full[:90])
-                if R.kind(row) == "sample":
-                    continue
-                rows.append(row)
-                out[f"{url}|{vid}"] = {"url": url, "shop": R.shop(url), "country": cc, "product": full[:120], "price": price,
-                                       "eur": price / rate, "day": day, "link": link(url, platform, handle)}
+            for v in D.variants(con, sid, url, brand):
+                r = D.row(brand, url, cc, v, rate)
+                if v["in_stock"] and R.kind(r) != "sample":
+                    out[f"{url}|{v['id']}"] = {"url": url, "shop": R.shop(url), "country": cc, "product": v["title"][:120],
+                                               "size": "+".join(r[4]), "price": v["price"], "eur": r[7], "day": day,
+                                               "link": link(url, platform, v["handle"])}
         con.close()
-    fix = R.euro_shops(rows)                                 # shops in non-euro countries that already show euros
-    for o in out.values():
-        o["eur"] *= fix.get(o["url"], 1)
     return out
+
+
+def fix_currency(drops, pairs, brand):
+    """Shops in non-euro countries that already show euros. Looked up only when such a shop is in the alert."""
+    if any(d["country"] in P.CURRENCY for d in drops):
+        perfume = any(p.rsplit(":", 1)[1] == "perfume" for p in pairs)
+        fix = R.euro_shops(D.load(pairs, brand)[0], perfume, R.other_brands(pairs, brand))
+        for d in drops:
+            d["eur"] *= fix.get(d["url"], 1)
+            d["was_eur"] *= fix.get(d["url"], 1)
+    return drops
+
+
+def same(old, o):
+    """Shops rename products; another size under the same id is another product."""
+    return old["product"] == o["product"] or bool(o.get("size")) and old.get("size") == o["size"]
 
 
 def detect(state, offers):
@@ -94,7 +66,7 @@ def detect(state, offers):
     new, drops = dict(state), []
     for key, o in offers.items():
         old = state.get(key)
-        seen = old["seen"] if old and old["product"] == o["product"] else []     # another product under the same id
+        seen = old["seen"] if old and same(old, o) else []     # another product under the same id
         if seen and seen[-1][0] >= o["day"] and seen[-1][1] == o["price"]:
             continue                                                               # the shop was not read again
         lo = (date.fromisoformat(o["day"]) - timedelta(days=WINDOW)).isoformat()
@@ -106,7 +78,7 @@ def detect(state, offers):
                 drops.append({**o, "was": ref, "was_eur": o["eur"] / part, "was_day": day, "drop": 1 - part,
                               "check": part < 1 - CHECK})
                 recent = []
-        new[key] = {"product": o["product"], "seen": recent + [[o["day"], o["price"]]]}
+        new[key] = {"product": o["product"], "size": o.get("size", ""), "seen": recent + [[o["day"], o["price"]]]}
     drops.sort(key=lambda d: (d["check"], -d["drop"], d["shop"], d["product"]))
     return drops, new
 
