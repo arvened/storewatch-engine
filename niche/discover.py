@@ -408,8 +408,21 @@ def classify_region(stats: str, out: Path, region: str, limit: int) -> None:
 
     found: dict[str, list[str]] = {}
     stats_n = {"robots": 0, "noanswer": 0, "other-region": 0, "unsorted": 0}
-    with cf.ThreadPoolExecutor(24) as ex:
-        for dom, niche, n, title, ent, base, why in ex.map(one, todo):
+    # A few shops answer so slowly that one thread never returns (br-wide 24.12.2026 hung for hours):
+    # stop waiting after REGION_BUDGET_MIN minutes, save what is done, unfinished domains stay unseen.
+    budget = float(os.environ.get("REGION_BUDGET_MIN", "90")) * 60
+    ex = cf.ThreadPoolExecutor(24)
+    futs = [ex.submit(one, item) for item in todo]
+    results, stuck = [], 0
+    try:
+        for fu in cf.as_completed(futs, timeout=budget):
+            results.append(fu.result())
+    except cf.TimeoutError:
+        stuck = sum(1 for fu in futs if not fu.done())
+        print(f"time budget reached: {stuck} domains not finished, left for the next run")
+    ex.shutdown(wait=False, cancel_futures=True)
+    if True:
+        for dom, niche, n, title, ent, base, why in results:
             seen.add(dom)
             if base in ("robots", "noanswer", "other-region"):
                 stats_n[base] += 1
@@ -428,6 +441,9 @@ def classify_region(stats: str, out: Path, region: str, limit: int) -> None:
         f.write_text("\n".join(old + [f"# --- {day}"] + lines) + "\n", encoding="utf-8")
     print("sorted into niches:", {k: len(v) for k, v in sorted(found.items())})
     print("not sorted:", stats_n)
+    if stuck:
+        sys.stdout.flush()
+        os._exit(0)   # stuck threads would keep the interpreter from exiting
 
 
 EU_CC = {"at", "be", "bg", "hr", "cy", "cz", "dk", "ee", "fi", "fr", "de", "gr", "hu", "ie", "it", "lv", "lt",
