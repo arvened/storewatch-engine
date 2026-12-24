@@ -46,7 +46,8 @@ class Detect(unittest.TestCase):
     def test_renamed_product_of_the_same_size(self):
         o = lambda price, day, name, size: {"k": {**offer(price, day, name + size)["k"], "size": size, "name": name.split()}}
         a = o(100, "2027-01-01", "rose", "50ml")
-        self.assertEqual(run(a, o(70, "2027-01-02", "rose noir", "50ml")), [[], [30]])
+        self.assertEqual(run(a, {"k": {**a["k"], "price": 70, "eur": 70, "day": "2027-01-02", "product": "Rose Spray 50 ml"}}), [[], [30]])
+        self.assertEqual(run(a, o(70, "2027-01-02", "rose noir", "50ml")), [[], []])
         self.assertEqual(run(a, o(70, "2027-01-02", "vanilla cake", "50ml")), [[], []])      # an old id, another product
         self.assertEqual(run(a, o(70, "2027-01-02", "rose", "10ml")), [[], []])
 

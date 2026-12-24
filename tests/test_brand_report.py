@@ -167,9 +167,10 @@ class Independent(unittest.TestCase):
         add(10, "Montale Rose tester 2 ml", "Montale")
         add(11, "FragrancePassion 448 Ricorda Rose di Montale 1 Litro", "")
         add(12, "Montale Musk 100 ml", "Montale", tags="TESTER, SCATOLATO")
+        add(14, "Montale Ricordami 100 ml", "Montale")
         add(13, "Montale Musk 2ml 0.06 oz parfymprov parfymtestare", "Montale")
         got = {v["id"]: (v["mark"], v["old"]) for v in R.D.variants(c, 1, "https://fragrancepassion.fr", "Montale")}
-        self.assertEqual(got, {1: ("", 0), 2: ("", 0), 4: ("unclear", 0), 5: ("", 0), 6: ("sample", 0), 8: ("sample", 0), 9: ("tester", 0), 10: ("sample", 0), 12: ("unclear", 0), 13: ("sample", 0)})
+        self.assertEqual(got, {1: ("", 0), 2: ("", 0), 4: ("unclear", 0), 5: ("", 0), 6: ("sample", 0), 8: ("sample", 0), 9: ("tester", 0), 10: ("sample", 0), 12: ("unclear", 0), 13: ("sample", 0), 14: ("", 0)})
 
 
 if __name__ == "__main__":

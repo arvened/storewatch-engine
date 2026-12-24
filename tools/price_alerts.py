@@ -39,7 +39,7 @@ def read(pairs, brand, countries=None):
                 r = D.row(brand, url, cc, v, rate)
                 if v["in_stock"] and R.kind(r) != "sample":
                     out[f"{url}|{v['id']}"] = {"url": url, "shop": R.shop(url), "country": cc, "product": v["title"][:120],
-                                               "size": "+".join(r[4]), "name": sorted(D.words(r)), "price": v["price"], "eur": r[7], "day": day,
+                                               "size": "+".join(r[4]), "name": sorted(D.words(r) | {"#men" for w in r[6] & D.MEN} | {"#women" for w in r[6] & D.WOMEN}), "price": v["price"], "eur": r[7], "day": day,
                                                "link": link(url, platform, v["handle"])}
         con.close()
     return out
@@ -57,10 +57,11 @@ def fix_currency(drops, pairs, brand):
 
 
 def same(old, o):
-    """Shops rename products, and give an old id to another product: same size, and one name contains the other."""
+    """Shops rename products, and give an old id to another product: only the same size and the same name words
+    (without "eau de parfum", "spray" and the like) are the same product. Doubt = no alert."""
     a, b = set(old.get("name", [])), set(o.get("name", []))
     return old["product"] == o["product"] or bool(
-        o.get("size") and old.get("size") == o["size"] and a and b and (a <= b or b <= a))
+        o.get("size") and old.get("size") == o["size"] and a and a == b)
 
 
 def detect(state, offers):

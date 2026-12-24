@@ -16,7 +16,7 @@ import pet_index as P
 GENERIC_BRAND = {"paris", "parfum", "parfums", "perfume", "perfumes", "profumo", "profumi", "fragrance", "fragrances",
                  "cosmetics", "official", "eau", "de", "edp", "edt", "toilette"}
 KEEP = {"de"}                                              # part of a name ("de marly"), generic only on its own
-DUPE = re.compile(r"\b(ricord\w*|richiam\w*|remind\w*|reminiscent|rappel\w*|erinner\w*|recuerd\w*|przypomina\w*|aminteste\w*"
+DUPE = re.compile(r"\b(ricorda|ricordano|richiam\w*|remind\w*|reminiscent|rappel\w*|erinner\w*|recuerd\w*|przypomina\w*|aminteste\w*"
                   r"|in stile|estilo|na wzor|inspir\w*|ispirat\w*|dupes?|duftzwilling\w*|clone|simil[ei]|equivalen\w*|zamiennik\w*|odpowiednik\w*"
                   r"|alternativ\w* (?:to|zu|a|voor)|type of|smells like|riecht wie)\b")
 TESTER = re.compile(r"\b(tester\w*|unboxed|no box|without box|ohne (?:ovp|box|verpackung|karton)|sans (?:boite|emballage)"
