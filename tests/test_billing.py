@@ -213,6 +213,14 @@ class Billing(unittest.TestCase):
         self.assertEqual([c["brands"] for c in bl.load("clients.json", [])], [["Ronnefeldt"], ["Other"]])
         self.assertEqual(len(self.outbox()), 2)
 
+    def test_corrected_order_is_shown(self):
+        self.order("a.json")
+        self.order("b.json", received_at="2026-12-21T10:05:00Z", company="TEEHAUS GmbH", vat="DE999")
+        bl.intake()
+        c = bl.load("clients.json", [])
+        self.assertEqual((len(c), len(self.outbox())), (1, 1))
+        self.assertIn("another vat", c[0]["check"][0])
+
     def test_payment_in_two_parts(self):
         self.live_paid([(10000, "EPI-2027-001"), (9900, "EPI-2027-001")])
         self.assertEqual(bl.load("clients.json", [])[0]["status"], "active")

@@ -39,7 +39,7 @@ def read(pairs, brand, countries=None):
                 r = D.row(brand, url, cc, v, rate)
                 if v["in_stock"] and R.kind(r) != "sample":
                     out[f"{url}|{v['id']}"] = {"url": url, "shop": R.shop(url), "country": cc, "product": v["title"][:120],
-                                               "size": "+".join(r[4]), "price": v["price"], "eur": r[7], "day": day,
+                                               "size": "+".join(r[4]), "name": sorted(D.words(r)), "price": v["price"], "eur": r[7], "day": day,
                                                "link": link(url, platform, v["handle"])}
         con.close()
     return out
@@ -57,8 +57,10 @@ def fix_currency(drops, pairs, brand):
 
 
 def same(old, o):
-    """Shops rename products; another size under the same id is another product."""
-    return old["product"] == o["product"] or bool(o.get("size")) and old.get("size") == o["size"]
+    """Shops rename products, and give an old id to another product: same size, and one name contains the other."""
+    a, b = set(old.get("name", [])), set(o.get("name", []))
+    return old["product"] == o["product"] or bool(
+        o.get("size") and old.get("size") == o["size"] and a and b and (a <= b or b <= a))
 
 
 def detect(state, offers):
@@ -78,7 +80,7 @@ def detect(state, offers):
                 drops.append({**o, "was": ref, "was_eur": o["eur"] / part, "was_day": day, "drop": 1 - part,
                               "check": part < 1 - CHECK})
                 recent = []
-        new[key] = {"product": o["product"], "size": o.get("size", ""), "seen": recent + [[o["day"], o["price"]]]}
+        new[key] = {"product": o["product"], "size": o.get("size", ""), "name": o.get("name", []), "seen": recent + [[o["day"], o["price"]]]}
     drops.sort(key=lambda d: (d["check"], -d["drop"], d["shop"], d["product"]))
     return drops, new
 

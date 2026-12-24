@@ -31,14 +31,14 @@ MIN_EURO_PRODUCTS = 3             # products needed to tell that a shop shows eu
 
 
 def kind(r):
-    """'tester', 'sample' or 'regular'. 'Scatolato' (Italian: boxed) is regular."""
+    """'sample', 'tester', 'regular', or 'unclear' (boxed in the title, tester in the page address)."""
     title = D.plain(r[9])
-    if "tester" in r[6] or D.TESTER.search(title):
-        return "tester"
     if "sample" in r[6] or D.SAMPLE.search(title) or r[4] and all(
             re.fullmatch(r"[\d.]+ml", x) and float(x[:-2]) <= SAMPLE_ML for x in r[4]):
         return "sample"
-    return "regular"
+    if "tester" in r[6] or D.TESTER.search(title):
+        return "tester"
+    return "unclear" if "unclear" in r[6] else "regular"
 
 
 def parts(rows, perfume=False):
@@ -113,7 +113,16 @@ def name(r):
 
 
 def gaps(rows, perfume=False):
-    """Same regular product in 2+ shops: cheapest vs dearest. Returns (gaps, unusual offers)."""
+    """Same regular product in 2+ shops: cheapest vs dearest. Returns (gaps, unusual offers).
+    A shop where at least half of 5+ compared products are unusual is unusual as a whole."""
+    res, odd = compare(rows, perfume)
+    n = Counter(shop(o[0][1]) for o in odd)
+    good = Counter(s for g in res for s in {shop(r[1]) for r in g["rows"]})
+    strange = {s for s, k in n.items() if k + good[s] >= 5 and k >= good[s]}
+    return compare(rows, perfume, strange) if strange else (res, odd)
+
+
+def compare(rows, perfume, strange=frozenset()):
     res, odd = [], []
     for k, part in parts(rows, perfume):
         if k != "regular":
@@ -123,6 +132,13 @@ def gaps(rows, perfume=False):
             s = shop(r[1])
             if s not in by_shop or r[7] < by_shop[s][7]:
                 by_shop[s] = r
+        if len(by_shop) < 2:
+            continue
+        apart = {s: r for s, r in by_shop.items() if s in strange}
+        by_shop = {s: r for s, r in by_shop.items() if s not in strange}
+        if apart:
+            usual = st.median(r[7] for r in by_shop.values()) if len(by_shop) >= 2 else None
+            odd += [(r, usual) for r in apart.values()]
         if len(by_shop) < 2:
             continue
         med = st.median(r[7] for r in by_shop.values())
@@ -213,8 +229,10 @@ td,th{{border-bottom:1px solid #e5e5e5;padding:5px 6px;text-align:left;vertical-
     p.append("</table>")
     if samples:
         p.append(f"<p class=muted>Not counted: {samples} offers of samples and small fillings (in the table only).</p>")
+    lost = sum(o["type"] == "regular" and not o["size"] and not o["barcode"] for o in offs)
+    unsized = f" {lost} offers name no size on the shop's page, so they cannot be compared either." if lost else ""
     p.append(f"<h2>Same product, different price</h2><p class=muted>{len(gs)} products are sold in 2 or more shops. "
-             f"Largest gaps first. Testers, unboxed items and samples are not compared.</p>")
+             f"Largest gaps first. Testers, unboxed items and samples are not compared.{unsized}</p>")
     if gs:
         p.append("<table><tr><th>Product</th><th class=n>Shops</th><th>Cheapest</th><th>Dearest</th><th class=n>Gap</th></tr>")
         for g in gs[:TOP_GAPS]:
@@ -225,7 +243,7 @@ td,th{{border-bottom:1px solid #e5e5e5;padding:5px 6px;text-align:left;vertical-
         p.append("</table>")
     if odd:
         p.append("<h2>Unusual prices</h2><p class=muted>Below half or above twice the usual price of the same product, or "
-                 "two shops too far apart. Often a wrong size or a mistake in the shop. Not counted in this report: "
+                 "two shops too far apart, or a shop where most prices are like that. Often a wrong size or a mistake in the shop. Not counted in this report: "
                  "please open the shop's page before acting.</p>"
                  "<table><tr><th>Product</th><th>Shop</th><th class=n>Price</th><th class=n>Usual price</th></tr>")
         for o, med in odd[:TOP_GAPS]:

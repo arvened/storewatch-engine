@@ -16,7 +16,8 @@ import pet_index as P
 GENERIC_BRAND = {"paris", "parfum", "parfums", "perfume", "perfumes", "profumo", "profumi", "fragrance", "fragrances",
                  "cosmetics", "official", "eau", "de", "edp", "edt", "toilette"}
 KEEP = {"de"}                                              # part of a name ("de marly"), generic only on its own
-DUPE = re.compile(r"\b(inspir\w*|ispirat\w*|dupes?|duftzwilling\w*|clone|simil[ei]|equivalen\w*|zamiennik\w*|odpowiednik\w*"
+DUPE = re.compile(r"\b(ricord\w*|richiam\w*|remind\w*|reminiscent|rappel\w*|erinner\w*|recuerd\w*|przypomina\w*|aminteste\w*"
+                  r"|in stile|estilo|na wzor|inspir\w*|ispirat\w*|dupes?|duftzwilling\w*|clone|simil[ei]|equivalen\w*|zamiennik\w*|odpowiednik\w*"
                   r"|alternativ\w* (?:to|zu|a|voor)|type of|smells like|riecht wie)\b")
 TESTER = re.compile(r"\b(tester\w*|unboxed|no box|without box|ohne (?:ovp|box|verpackung|karton)|sans (?:boite|emballage)"
                     r"|senza (?:scatola|confezione)|sin caja|zonder doos(?:je)?|bez (?:pudelka|opakow\w*|krabicky|krabice|kartonika)"
@@ -24,6 +25,9 @@ TESTER = re.compile(r"\b(tester\w*|unboxed|no box|without box|ohne (?:ovp|box|ve
 SAMPLE = re.compile(r"\b(samples?|minta|probe|proben|abfullung\w*|decants?|muestras?|echantillons?|campion\w*|probka|probki"
                     r"|vzork\w*|vzorek|mostra|monster|staaltje|proov|mostre|provrør)\b")
 TLD = {"bg": "BG", "hr": "HR", "si": "SI", "ee": "EE", "lv": "LV", "lt": "LT", "mt": "MT", "cy": "CY"}
+
+
+BOXED = re.compile(r"\b(scatolat\w*|boxed|with box|in box|con scatola|sealed)\b")
 
 
 def plain(t):
@@ -48,8 +52,19 @@ def nameless(v, url):
 
 def small(text):
     """Perfume of 10 ml or less: a sample or a decant filled by the shop."""
-    s = B.parse(text, "")[0]
-    return bool(s) and all(re.fullmatch(r"[\d.]+ml", x) and float(x[:-2]) <= 10 for x in s)
+    ml = [x for x in B.parse(text, "")[0] if x.endswith("ml")]              # "2 ml 0.06 oz" is 2 ml
+    return bool(ml) and all("x" not in x and float(x[:-2]) <= 10 for x in ml)
+
+
+def mark(text, handle, tags, perfume):
+    if SAMPLE.search(text) or perfume and small(text):
+        return "sample"
+    if TESTER.search(text):
+        return "tester"
+    # the address or a tag may know better; when the shop contradicts itself, the offer is not compared
+    if not (TESTER.search(handle) or re.search(r"\btester", tags)):
+        return ""
+    return "unclear" if BOXED.search(text) or BOXED.search(tags) else "tester"
 
 
 def country(url, market):
@@ -85,6 +100,9 @@ def variants(con, sid, url, brand):
         if b and v.lower() == (title or "").strip().lower():
             b = ""                                                  # the shop put the whole title in the brand field
         if b != want:
+            own = re.sub(r"[^a-z0-9]", "", P.stem(url))             # "ShopName 448 ... Haltane": the shop's own copy
+            if len(own) >= 5 and re.sub(r"[^a-z0-9]", "", plain(title)).startswith(own):
+                continue
             if not nameless(b, url) or f" {want} " not in " " + " ".join(re.findall(r"[a-z0-9]+", plain(title))) + " ":
                 continue
         full = f"{title or ''} {'' if (vt or '').lower() in ('default title', 'default') else vt or ''}".strip()
@@ -92,13 +110,11 @@ def variants(con, sid, url, brand):
         text = plain(full)
         if not price or price <= 0 or P.junk_title(full) or not (full or gtin) or DUPE.search(text):
             continue
-        extra = plain((handle or "").replace("-", " ") + " , " + (tags or ""))
         comp = comp or 0
         yield {"id": vid, "title": full, "handle": handle or "", "price": float(price),
                "old": comp if price < comp <= 5 * price else 0,     # 104 "instead of" 13500 is a shop's typing error
                "in_stock": bool(avail), "gtin": (gtin or "").strip(),
-               "mark": "tester" if TESTER.search(text) or TESTER.search(extra)
-               else "sample" if SAMPLE.search(text) or perfume and small(text) else ""}
+               "mark": mark(text, plain((handle or "").replace("-", " ")), plain(tags), perfume)}
 
 
 def row(brand, url, cc, v, rate=1):
@@ -142,8 +158,20 @@ contenance inhalt volume size ml niche nicchia novita gr""".split())
 SAME = {"exklusif": "exclusif", "exclusive": "exclusif", "esclusif": "exclusif", "absolue": "absolu", "roses": "rose",
         "intens": "intense", "intenso": "intense", "musks": "musk", "fruity": "fruity", "lotion": "lotion",
         "kerze": "candle", "candela": "candle", "bougie": "candle", "kaars": "candle"}
-DIFFERENT = {"exclusif", "rosee", "intense", "extrait", "edt", "elixir", "absolu", "sport", "tester", "sample", "body", "hair",
+DIFFERENT = {"exclusif", "rosee", "intense", "extrait", "edt", "elixir", "absolu", "sport", "tester", "sample", "unclear", "body", "hair",
              "cream", "candle", "set", "refill", "coffret", "gift"}
+
+
+MEN = set("uomo homme hommes men man mens him herren heren mannen barbati barbat panska pansky meski meska masculino hombre".split())
+WOMEN = set("donna femme femmes women woman womens her damen dames vrouwen femei dama damska damsky damske mujer lei".split())
+NOISE |= MEN | WOMEN
+
+
+def by_sex(group):
+    """'Journey Man' and 'Journey Woman' are two products; then a title that says neither belongs to neither."""
+    men = [r for r in group if r[6] & MEN and not r[6] & WOMEN]
+    women = [r for r in group if r[6] & WOMEN and not r[6] & MEN]
+    return [men, women] if men and women else [group]
 
 
 def words(r):
@@ -179,7 +207,7 @@ def perfume_parts(rows):
     for k, rs in groups.items():
         if k[0] or find(k) != k:
             out[find(k)] += rs
-    return list(out.values())
+    return [p for g in out.values() for p in by_sex(g)]
 
 
 def same_products(rows, perfume):

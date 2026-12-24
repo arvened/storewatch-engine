@@ -44,9 +44,11 @@ class Detect(unittest.TestCase):
         self.assertEqual(run(offer(100, "2027-01-01"), offer(30, "2027-01-02", "Rose 10 ml")), [[], []])
 
     def test_renamed_product_of_the_same_size(self):
-        o = lambda price, day, name, size: {"k": {**offer(price, day, name)["k"], "size": size}}
-        self.assertEqual(run(o(100, "2027-01-01", "Rose 50 ml", "50ml"), o(70, "2027-01-02", "Rose EDP 50 ml", "50ml")), [[], [30]])
-        self.assertEqual(run(o(100, "2027-01-01", "Rose 100 ml", "100ml"), o(70, "2027-01-02", "Rose 50 ml", "50ml")), [[], []])
+        o = lambda price, day, name, size: {"k": {**offer(price, day, name + size)["k"], "size": size, "name": name.split()}}
+        a = o(100, "2027-01-01", "rose", "50ml")
+        self.assertEqual(run(a, o(70, "2027-01-02", "rose noir", "50ml")), [[], [30]])
+        self.assertEqual(run(a, o(70, "2027-01-02", "vanilla cake", "50ml")), [[], []])      # an old id, another product
+        self.assertEqual(run(a, o(70, "2027-01-02", "rose", "10ml")), [[], []])
 
     def test_more_than_half_is_marked(self):
         _, st = A.detect({}, offer(100, "2027-01-01"))

@@ -114,6 +114,21 @@ class Independent(unittest.TestCase):
                 row("c.fr", "FR", 3, "Acme Ristretto Exclusif 100 ml", gtin=g)]
         self.assertEqual(sorted(len(p) for p in R.D.perfume_parts(rows)), [1, 2])
 
+    def test_men_and_women_are_two_products(self):
+        t = lambda n: f"Acme Journey {n} 100 ml"
+        rows = [row("a.it", "IT", 1, t("Man")), row("b.de", "DE", 2, t("Herren")), row("c.fr", "FR", 3, t("Femme")),
+                row("d.es", "ES", 4, t("Women")), row("e.nl", "NL", 5, t("EDP"))]
+        self.assertEqual(sorted(sorted(r[7] for r in p) for p in R.D.perfume_parts(rows)), [[1, 2], [3, 4]])
+        self.assertEqual(len(R.D.perfume_parts(rows[:2] + rows[4:])), 1)
+
+    def test_shop_with_mostly_strange_prices(self):
+        names = ("Rose", "Oud", "Musk", "Cafe", "Vanilla")
+        rows = [r for i, n in enumerate(names) for r in
+                (row("a.it", "IT", 100, f"Acme {n} 100 ml"), row("b.de", "DE", 110, f"Acme {n} 100 ml"),
+                 row("c.fr", "FR", 105, f"Acme {n} 100 ml"), row("x.ro", "RO", 40 if i < 3 else 60, f"Acme {n} 100 ml"))]
+        gs, odd = R.gaps(rows)
+        self.assertEqual(({g["low_shop"] for g in gs}, len(gs), len(odd)), ({"a.it"}, 5, 5))
+
     def test_cheap_shop_is_not_taken_for_euros(self):
         t = lambda b, n: f"{b} {n} Eau de Parfum 100 ml"
         def rows(b, eu, ro):
@@ -148,8 +163,13 @@ class Independent(unittest.TestCase):
         add(6, "Montale Rose 10 ml", "Montale")
         add(7, "Montale Rose 100 ml", "Lattafa")
         add(8, "Montale Minta EDP", "Montale")
+        add(9, "Montale Cafe 100 ml", "Montale", "cafe-100ml-tester")
+        add(10, "Montale Rose tester 2 ml", "Montale")
+        add(11, "FragrancePassion 448 Ricorda Rose di Montale 1 Litro", "")
+        add(12, "Montale Musk 100 ml", "Montale", tags="TESTER, SCATOLATO")
+        add(13, "Montale Musk 2ml 0.06 oz parfymprov parfymtestare", "Montale")
         got = {v["id"]: (v["mark"], v["old"]) for v in R.D.variants(c, 1, "https://fragrancepassion.fr", "Montale")}
-        self.assertEqual(got, {1: ("", 0), 2: ("", 0), 4: ("tester", 0), 5: ("", 0), 6: ("sample", 0), 8: ("sample", 0)})
+        self.assertEqual(got, {1: ("", 0), 2: ("", 0), 4: ("unclear", 0), 5: ("", 0), 6: ("sample", 0), 8: ("sample", 0), 9: ("tester", 0), 10: ("sample", 0), 12: ("unclear", 0), 13: ("sample", 0)})
 
 
 if __name__ == "__main__":

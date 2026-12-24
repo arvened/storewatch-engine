@@ -272,6 +272,10 @@ def try_invoice(c, clients, state, period_start=None):
     return bool(inv)
 
 
+def squeeze(v):
+    return re.sub(r"\s+", " ", json.dumps(v or "", ensure_ascii=False)).strip().lower()
+
+
 def same_day(a, b):
     try:
         x, y = (datetime.fromisoformat(v.replace("Z", "+00:00")) for v in (a, b))
@@ -298,10 +302,15 @@ def intake():
             bad += 1
             continue
         twin = next((c for c in clients if c["status"] in ("ordered", "invoiced") and c.get("order_file") != src
-                     and all(c.get(k) == o[k] for k in ("email", "plan", "brands", "company"))
+                     and all(squeeze(c.get(k)) == squeeze(o[k]) for k in ("email", "plan", "brands", "company"))
                      and same_day(c.get("ordered_at"), o["ordered_at"])), None)
         if twin:
             note(f"order {src} repeats the order of client {twin['id']} (sent twice): no second invoice")
+            other = [k for k in ("vat", "address", "country", "countries", "contact", "note") if squeeze(twin.get(k)) != squeeze(o[k])]
+            if other:                                # a correction, not a double click: a person decides
+                twin.setdefault("check", []).append(
+                    f"sent the order again with another {', '.join(other)} (billing/done/{src}); the invoice has the first version")
+                save("clients.json", clients)
         elif not any(c.get("order_file") == src for c in clients):    # saved first, so an order is never lost
             o.update(id=f"c{len(clients) + 1:03d}", status="ordered", order_file=src)
             clients.append(o)
