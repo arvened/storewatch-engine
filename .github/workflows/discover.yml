@@ -21,9 +21,9 @@ on:
         description: "classify: max domains to open (per run)"
         default: "6000"
       region:
-        description: "new region (decision 21.12.2026): us, br or mx; empty = Europe as before"
+        description: "new region (decision 21.12.2026): us, br or mx; ca, cl, co, br-wide, mx-wide, us-wide = Precivista niche research (24.12.2026); empty = Europe as before"
         type: choice
-        options: ["", us, br, mx]
+        options: ["", us, br, mx, ca, cl, co, br-wide, mx-wide, us-wide]
         default: ""
 
 permissions:

@@ -191,6 +191,14 @@ REGIONS = {
     "us": {"suffixes": (".com", ".us"), "currency": "USD", "country": "US", "need_currency": True},
     "br": {"suffixes": (".com.br", ".br"), "currency": "BRL", "country": "BR", "need_currency": False},
     "mx": {"suffixes": (".com.mx", ".mx"), "currency": "MXN", "country": "MX", "need_currency": False},
+    # Precivista niche research (24.12.2026): wider word sets, separate folders discovery-<key>,
+    # candidates only, nothing joins a store list. Canada: .ca only (.com stays the USA).
+    "ca": {"suffixes": (".ca",), "currency": "CAD", "country": "CA", "need_currency": False},
+    "cl": {"suffixes": (".cl",), "currency": "CLP", "country": "CL", "need_currency": False},
+    "co": {"suffixes": (".com.co", ".co"), "currency": "COP", "country": "CO", "need_currency": True},
+    "br-wide": {"suffixes": (".com.br", ".br"), "currency": "BRL", "country": "BR", "need_currency": False},
+    "mx-wide": {"suffixes": (".com.mx", ".mx"), "currency": "MXN", "country": "MX", "need_currency": False},
+    "us-wide": {"suffixes": (".com", ".us"), "currency": "USD", "country": "US", "need_currency": True},
 }
 REGION_WORDS = {
     "us": {
@@ -220,6 +228,85 @@ REGION_WORDS = {
                         "laptops", "bocinas", "cargadores", "videojuegos", "pantallas", "smartwatch"],
     },
 }
+_ES_WIDE = {
+    "cosmetics": ["maquillaje", "cosméticos", "cosmeticos", "cuidado de la piel", "skincare", "dermocosmética",
+                  "labiales", "protector solar", "sérum", "serum", "cremas faciales", "k-beauty"],
+    "perfume": ["perfumes", "perfumería", "perfumeria", "fragancias", "eau de parfum", "eau de toilette",
+                "colonias", "perfume original", "decants"],
+    "haircare": ["cuidado del cabello", "shampoo", "champú", "acondicionador", "tratamiento capilar",
+                 "keratina", "tintes", "cabello rizado", "mascarilla capilar", "productos para el cabello"],
+    "petfood": ["alimento para perro", "alimento para gato", "concentrado para perros", "croquetas", "mascotas",
+                "arena para gato", "tienda de mascotas", "pet shop", "snacks para perros", "petshop"],
+    "electronics": ["electrónica", "electronica", "celulares", "audífonos", "audifonos", "computadores",
+                    "computadoras", "laptops", "parlantes", "bocinas", "cargadores", "videojuegos", "smartwatch"],
+    "coffee": ["café de especialidad", "cafe de especialidad", "café en grano", "cafe en grano", "café molido",
+               "tostadores", "tostaduría", "cafetera", "cápsulas de café", "café orgánico", "métodos de filtrado"],
+    "supplements": ["suplementos", "proteína", "proteina", "whey", "creatina", "vitaminas", "colágeno",
+                    "colageno", "nutrición deportiva", "pre entreno", "multivitamínico"],
+    "toys": ["juguetes", "jugueteria", "juguetería", "juegos de mesa", "peluches", "muñecas", "lego",
+             "rompecabezas", "juguetes didácticos", "figuras de acción"],
+    "wine": ["vinos", "viña", "vina", "bodega", "cabernet", "carmenere", "carménère", "malbec", "espumantes",
+             "tienda de vinos", "vino tinto", "licores"],
+}
+REGION_WORDS_WIDE = {
+    "ca": {
+        "cosmetics": ["skincare", "skin care", "makeup", "cosmetics", "beauty products", "moisturizer", "serum",
+                      "cleanser", "sunscreen", "k-beauty", "soins de la peau", "maquillage", "cosmétiques"],
+        "petfood": ["dog food", "cat food", "pet food", "pet supplies", "dog treats", "cat litter", "pet store",
+                    "kibble", "nourriture pour chien", "nourriture pour chat", "animalerie", "pet shop"],
+        "electronics": ["electronics", "headphones", "earbuds", "laptops", "smartphones", "speakers", "chargers",
+                        "smart home", "cameras", "gaming", "monitors", "électronique", "écouteurs"],
+        "toys": ["toys", "toy store", "puzzles", "board games", "plush", "lego", "dolls", "jouets",
+                 "jeux de société", "educational toys", "stem toys"],
+        "coffee": ["specialty coffee", "coffee beans", "whole bean", "roastery", "roasters", "espresso",
+                   "single origin", "café de spécialité", "torréfacteur", "grains de café", "pour over"],
+        "supplements": ["supplements", "vitamins", "protein powder", "whey", "creatine", "natural health",
+                        "probiotics", "collagen", "suppléments", "vitamines", "pre-workout"],
+        "haircare": ["hair care", "haircare", "shampoo", "conditioner", "hair mask", "curly hair", "hair oil",
+                     "soins capillaires", "hair products", "salon professional"],
+    },
+    "cl": {k: _ES_WIDE[k] for k in ("cosmetics", "perfume", "petfood", "electronics", "coffee",
+                                     "supplements", "toys", "wine")},
+    "co": {k: _ES_WIDE[k] for k in ("cosmetics", "perfume", "haircare", "petfood", "electronics", "coffee",
+                                     "supplements", "toys")},
+    "mx-wide": {k: _ES_WIDE[k] for k in ("cosmetics", "perfume", "haircare", "petfood", "electronics", "coffee",
+                                          "supplements", "toys", "wine")},
+    "br-wide": {
+        "cosmetics": ["cosméticos", "cosmeticos", "maquiagem", "skincare", "cuidados com a pele", "hidratante",
+                      "batom", "protetor solar", "sérum", "dermocosméticos", "k-beauty"],
+        "perfume": ["perfumes", "perfumaria", "fragrâncias", "fragrancias", "eau de parfum", "eau de toilette",
+                    "colônias", "perfumes importados", "decants", "perfume árabe"],
+        "haircare": ["cabelos", "shampoo", "condicionador", "máscara capilar", "cronograma capilar", "cachos",
+                     "tratamento capilar", "finalizador", "progressiva", "produtos para cabelo"],
+        "petfood": REGION_WORDS["br"]["petfood"],
+        "electronics": REGION_WORDS["br"]["electronics"],
+        "coffee": ["café especial", "cafés especiais", "café em grãos", "cafe em graos", "café torrado",
+                   "torrefação", "cafeteira", "cápsulas de café", "café moído", "microlote"],
+        "supplements": ["suplementos", "whey", "creatina", "vitaminas", "colágeno", "pré-treino", "proteína",
+                        "nutrição esportiva", "multivitamínico"],
+        "toys": ["brinquedos", "brinquedo", "jogos de tabuleiro", "pelúcias", "bonecas", "lego",
+                 "quebra-cabeça", "brinquedos educativos"],
+        "wine": ["vinhos", "vinho tinto", "espumantes", "vinícola", "importadora de vinhos", "malbec",
+                 "cabernet", "rótulos"],
+    },
+}
+_ADULT = {
+    "en": ["sex toys", "adult toys", "vibrators", "lingerie", "sexual wellness", "pleasure products", "lubricant",
+           "adult store", "couples toys", "dildo", "18+"],
+    "fr": ["sextoys", "jouets pour adultes", "vibromasseurs", "boutique érotique", "lubrifiant", "lingerie sexy"],
+    "es": ["sex shop", "juguetes sexuales", "juguetes para adultos", "vibradores", "lubricantes", "lencería",
+           "bienestar sexual", "tienda erótica", "consoladores", "18+", "productos eróticos"],
+    "pt": ["sex shop", "brinquedos eróticos", "brinquedos adultos", "vibradores", "lubrificantes", "lingerie",
+           "bem-estar sexual", "produtos eróticos", "sexshop", "18+", "cosméticos sensuais"],
+}
+REGION_WORDS_WIDE["ca"]["adult"] = _ADULT["en"] + _ADULT["fr"]
+for _k in ("cl", "co", "mx-wide"):
+    REGION_WORDS_WIDE[_k]["adult"] = _ADULT["es"]
+REGION_WORDS_WIDE["br-wide"]["adult"] = _ADULT["pt"]
+REGION_WORDS_WIDE["us-wide"] = {**REGION_WORDS["us"], "adult": _ADULT["en"],
+                                "supplements": REGION_WORDS_WIDE["ca"]["supplements"][:7] + ["pre-workout"],
+                                "coffee": REGION_WORDS_WIDE["ca"]["coffee"][:7] + ["pour over"]}
+REGION_WORDS.update(REGION_WORDS_WIDE)
 CURRENCY_RES = [
     re.compile(r'Shopify\.currency\s*=\s*\{\s*"active"\s*:\s*"([A-Z]{3})"'),
     re.compile(r'"priceCurrency"\s*:\s*"([A-Z]{3})"'),
