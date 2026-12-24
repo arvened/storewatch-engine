@@ -4,7 +4,10 @@
   python billing/billing.py payments   monobank statement -> invoices marked paid -> welcome email
   python billing/billing.py renew      invoice for the next month, 7 days before the paid month ends
   python billing/billing.py cycle      intake + payments + renew (what the scheduled job runs)
-  python billing/billing.py reports DB_DIR   weekly brand reports for paying clients (needs niche databases)
+  python billing/billing.py reports DB_DIR   weekly brand reports that are due (once per client, brand and week)
+  python billing/billing.py alerts DB_DIR    price drops of more than 20% (plans with "alerts")
+  python billing/billing.py daily DB_DIR     reports + alerts (what the scheduled job runs after the collection)
+  python billing/billing.py needs FILE       niche databases today's clients need, one id per line ("*" = all)
 
 Private data lives ONLY in the private repo (DATA_DIR/billing/): clients.json, state.json, invoices/, reports/,
 status.md (for Claude's checks), errors.log. This code runs in a PUBLIC repository, so it prints counts only.
@@ -23,8 +26,8 @@ import invoice_pdf
 
 PLANS = {  # site eupriceindex.com/brands/ (21.12.2026)
     "brand": {"label": "Brand", "price": 199, "brands": 1, "desc": "1 brand, all countries tracked, weekly report and table"},
-    "portfolio": {"label": "Portfolio", "price": 399, "brands": 3, "desc": "up to 3 brands, weekly reports, price-drop alerts"},
-    "distributor": {"label": "Distributor", "price": 599, "brands": 10, "desc": "up to 10 brands, weekly reports, alerts, full export"},
+    "portfolio": {"label": "Portfolio", "price": 399, "brands": 3, "alerts": True, "desc": "up to 3 brands, weekly reports, price-drop alerts"},
+    "distributor": {"label": "Distributor", "price": 599, "brands": 10, "alerts": True, "desc": "up to 10 brands, weekly reports, alerts, full export"},
 }
 SEPA = set("AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE "
            "IS LI NO CH GB MC SM VA AD".split())
@@ -202,11 +205,50 @@ def issue_invoice(c, state, period_start=None):
     return inv
 
 
+def log_error(where):
+    """Details of a failure: private repo only."""
+    os.makedirs(B, exist_ok=True)
+    with open(os.path.join(B, "errors.log"), "a", encoding="utf-8") as f:
+        f.write(f"--- {datetime.now(timezone.utc):%Y-%m-%d %H:%M} {where}\n{traceback.format_exc()}\n")
+
+
+class Partly(Exception):
+    """Some clients failed, the rest are done and saved (details already in errors.log)."""
+
+
+def try_invoice(c, clients, state, period_start=None):
+    """One client's failure (say, an address the mail service refuses) must not stop or lose the others.
+    A failed invoice gives its number back and is tried again after 15 min, 30 min, 1 h ... at most a day.
+    True = sent, None = failed, False = waits (for the next try or for the bank details)."""
+    now = time.time()
+    if now < c.get("next_try", 0):
+        return False
+    last = json.loads(json.dumps(state.get("last_no", {})))
+    try:
+        inv = issue_invoice(c, state, period_start)
+    except Exception:
+        state["last_no"] = last
+        log_error(f"invoice for client {c['id']}")
+        c["tries"] = c.get("tries", 0) + 1
+        c["next_try"] = int(now + min(900 * 2 ** (c["tries"] - 1), 86400) - 120)
+        save("clients.json", clients)
+        note(f"invoice for client {c['id']} failed {c['tries']} time(s), will be tried again")
+        return None
+    c.pop("tries", None)
+    c.pop("next_try", None)
+    if inv and c["status"] == "ordered":
+        c["status"] = "invoiced"
+    save("state.json", state)
+    save("clients.json", clients)
+    return bool(inv)
+
+
 def intake():
     clients, state = load("clients.json", []), load("state.json", {})
     files = sorted(glob.glob(os.path.join(B, "inbox", "*.json")))
-    new = bad = 0
+    new = bad = failed = 0
     for p in files:
+        src = os.path.basename(p)
         try:
             with open(p, encoding="utf-8") as f:
                 o = valid_order(json.load(f))
@@ -214,25 +256,27 @@ def intake():
             o = None
         if not o:
             os.makedirs(os.path.join(B, "rejected"), exist_ok=True)
-            os.replace(p, os.path.join(B, "rejected", os.path.basename(p)))
+            os.replace(p, os.path.join(B, "rejected", src))
+            note(f"order {src} rejected: a required field is missing or wrong, see billing/rejected/")
             bad += 1
             continue
-        o["id"] = f"c{len(clients) + 1:03d}"
-        o["status"] = "ordered"
-        clients.append(o)
-        if issue_invoice(o, state):
-            o["status"] = "invoiced"
+        if not any(c.get("order_file") == src for c in clients):      # saved first, so an order is never lost
+            o.update(id=f"c{len(clients) + 1:03d}", status="ordered", order_file=src)
+            clients.append(o)
+            save("clients.json", clients)
+            note(f"order -> client {o['id']}, plan {o['plan']}")
+            new += 1
         os.makedirs(os.path.join(B, "done"), exist_ok=True)
-        os.replace(p, os.path.join(B, "done", os.path.basename(p)))
-        note(f"order -> client {o['id']}, plan {o['plan']}, status {o['status']}")
-        new += 1
-    # orders that came while the bank details were missing get their invoice now
+        os.replace(p, os.path.join(B, "done", src))
+    # new orders, and earlier ones whose invoice could not be made or sent
     for c in clients:
-        if c["status"] == "ordered" and not c.get("invoices") and issue_invoice(c, state):
-            c["status"] = "invoiced"
+        if c["status"] == "ordered" and not c.get("invoices"):
+            failed += try_invoice(c, clients, state) is None
     save("clients.json", clients)
     save("state.json", state)
-    print(f"intake: new orders {new}, rejected {bad}")
+    print(f"intake: new orders {new}, rejected {bad}, invoices failed {failed}")
+    if failed:
+        raise Partly
 
 
 # ---------- payments (monobank personal API) ----------
@@ -312,12 +356,31 @@ def apply_payment(clients, state, it):
             c["paid_until"] = (add_month(start) - timedelta(days=1)).isoformat()
             c["status"] = "active"
             note(f"payment for {no} matched: client {c['id']} active until {c['paid_until']}")
-            welcome(c, inv, start)
+            inv["welcome_due"] = start.isoformat()            # sent by welcomes() once the payment is saved
             return True
     return False
 
 
+def welcomes(clients):
+    failed = 0
+    for c in clients:
+        for inv in c.get("invoices", []):
+            if not inv.get("welcome_due"):
+                continue
+            try:
+                welcome(c, inv, date.fromisoformat(inv["welcome_due"]))
+            except Exception:
+                log_error(f"welcome email {inv['no']}")
+                failed += 1
+                continue
+            del inv["welcome_due"]
+            save("clients.json", clients)
+    if failed:
+        raise Partly
+
+
 def payments():
+    welcomes(load("clients.json", []))                  # any left from a failed run
     if not env("MONO_TOKEN"):
         print("payments: MONO_TOKEN not set - skipped")
         return
@@ -331,11 +394,12 @@ def payments():
     save("clients.json", clients)
     save("state.json", state)
     print(f"payments: incoming {len(items)}, matched {matched}")
+    welcomes(clients)
 
 
 def renew():
     clients, state = load("clients.json", []), load("state.json", {})
-    n = 0
+    n = failed = 0
     for c in clients:
         if c["status"] != "active" or not c.get("paid_until"):
             continue
@@ -345,15 +409,18 @@ def renew():
             continue
         if any(i.get("period_start") == nxt.isoformat() for i in c.get("invoices", [])):
             continue
-        if issue_invoice(c, state, period_start=nxt):
-            n += 1
+        ok = try_invoice(c, clients, state, period_start=nxt)
+        n += bool(ok)
+        failed += ok is None
     for c in clients:                         # unpaid after the grace period: reports stop, Eduard is told
         if c["status"] == "active" and c.get("paid_until") and TODAY > date.fromisoformat(c["paid_until"]) + timedelta(days=GRACE_DAYS):
             c["status"] = "lapsed"
             note(f"client {c['id']} lapsed: not paid {GRACE_DAYS} days after {c['paid_until']}")
     save("clients.json", clients)
     save("state.json", state)
-    print(f"renew: invoices {n}")
+    print(f"renew: invoices {n}, failed {failed}")
+    if failed:
+        raise Partly
 
 
 def status_file():
@@ -364,6 +431,13 @@ def status_file():
         out.append(f"| {c['id']} | {c['company']} | {c['plan']} | {c['status']} | {c.get('paid_until', '')} | {'; '.join(open_)} |")
     overdue = [i["no"] for c in clients for i in c.get("invoices", [])
                if i["status"] == "open" and date.fromisoformat(i["due_iso"]) < TODAY]
+    lost = sorted({b for c in clients if c["status"] in ("ordered", "invoiced", "active") for b in c["brands"]
+                   if brand_niches(b) is None}) if os.path.exists(os.path.join(DATA, "pages", "brands", "index.json")) else []
+    if lost:
+        out += ["", f"Brands not in our brand index, check the data before the first report: {', '.join(lost)}"]
+    stuck = [f"{c['id']} ({c['tries']} tries)" for c in clients if c.get("tries")]
+    if stuck:
+        out += ["", f"INVOICE NOT SENT, needs a look: {', '.join(stuck)}"]
     out += ["", f"Overdue invoices: {', '.join(overdue) or 'none'}", f"Mode: {'LIVE' if live() else 'TEST'}"]
     with open(os.path.join(B, "status.md" if live() else "status-test.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(out) + "\n")
@@ -411,51 +485,171 @@ def brand_pairs(pairs, brand):
             out.append(pr)
     return out
 
+
+
+def active_clients():
+    return [c for c in load("clients.json", []) if c["status"] == "active" and c.get("start")
+            and date.fromisoformat(c["start"]) <= TODAY
+            and date.fromisoformat(c["paid_until"]) + timedelta(days=GRACE_DAYS) >= TODAY]
+
+
+def slug_of(brand):
+    return re.sub(r"[^a-z0-9]+", "-", brand.lower()).strip("-") or "brand"
+
+
+def client_dir(kind, cid):
+    """Test and live clients share ids (c001), so their files must not."""
+    return os.path.join(B, kind, cid if live() or cid == "test" else f"test-{cid}")
+
+
+def db_pairs(db_dir):
+    with open(os.path.join(DATA, "niches.json"), encoding="utf-8") as f:
+        reg = json.load(f)["niches"]
+    return [f"{os.path.join(db_dir, n['id'] + '.db')}:{n['id']}" for n in reg
+            if n.get("on") and not n.get("adult") and not n["id"].startswith(("eu-adult", "clients", "green", "pl-toys"))
+            and os.path.exists(os.path.join(db_dir, n["id"] + ".db"))]
+
+
+def needs(path):
+    """Only the databases the clients' brands live in: all of them together do not fit on the runner's disk."""
+    brands = {b for c in active_clients() for b in c["brands"]} | ({env("BILLING_REPORT_TEST")} - {""})
+    ids = set()
+    for b in brands:
+        found = brand_niches(b)
+        ids |= found if found else {"*"}
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("".join(i + "\n" for i in sorted(ids)))
+    print(f"needs: {'all' if '*' in ids else len(ids)} databases")
+
+
+def report_done(folder):
+    """A report was already emailed this week (Monday to Sunday): a second run or a late retry sends nothing twice."""
+    monday = (TODAY - timedelta(days=TODAY.weekday())).isoformat()
+    return any(os.path.basename(os.path.dirname(p)) >= monday for p in glob.glob(os.path.join(folder, "*", "sent")))
+
+
 def reports(db_dir):
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
     import brand_report
-    clients = load("clients.json", [])
-    with open(os.path.join(DATA, "niches.json"), encoding="utf-8") as f:
-        reg = json.load(f)["niches"]
-    pairs = [f"{os.path.join(db_dir, n['id'] + '.db')}:{n['id']}" for n in reg
-             if n.get("on") and not n.get("adult") and not n["id"].startswith(("eu-adult", "clients", "green", "pl-toys"))
-             and os.path.exists(os.path.join(db_dir, n["id"] + ".db"))]
+    pairs = db_pairs(db_dir)
     test = env("BILLING_REPORT_TEST")          # "Brand name" = one test report to BILLING_TEST_TO, no client needed
-    targets = [c for c in clients if c["status"] == "active" and c.get("start") and date.fromisoformat(c["start"]) <= TODAY
-               and date.fromisoformat(c["paid_until"]) + timedelta(days=GRACE_DAYS) >= TODAY]
+    targets = active_clients()
     if test:
         targets = [{"id": "test", "email": env("BILLING_TEST_TO") or "test@example.invalid", "brands": [test],
                     "countries": [], "contact": ""}]
-    n = 0
+    n = failed = empty = 0
     for c in targets:
         for brand in c["brands"]:
-            slug = re.sub(r"[^a-z0-9]+", "-", brand.lower()).strip("-") or "brand"
-            folder = os.path.join(B, "reports", c["id"], slug)
-            prev = sorted(glob.glob(os.path.join(folder, "*", "offers.csv")))
-            out = os.path.join(folder, TODAY.isoformat())
-            mine = brand_pairs(pairs, brand)            # only databases where the brand appears at all
-            page, table, summ = brand_report.build(brand, mine, prev[-1] if prev else None, set(c.get("countries") or []) or None)
-            os.makedirs(out, exist_ok=True)
-            open(os.path.join(out, "report.html"), "w", encoding="utf-8").write(page)
-            open(os.path.join(out, "offers.csv"), "w", encoding="utf-8", newline="").write(table)
-            if summ["offers"] == 0:
-                note(f"report {c['id']}/{slug}: 0 offers found - not sent, Claude checks the brand spelling")
+            slug = slug_of(brand)
+            folder = os.path.join(client_dir("reports", c["id"]), slug)
+            if not test and report_done(folder):
                 continue
-            text = (f"Hello{(' ' + c['contact']) if c.get('contact') else ''},\n\nYour weekly EU Price Index report for "
-                    f"{brand} is attached: {summ['offers']} offers in {summ['shops']} shops, "
-                    f"{summ['products_compared']} products compared between shops.\n\n"
-                    f"Open report.html in any browser; offers.csv opens in Excel or Google Sheets.\n\nEU Price Index")
-            files = [("report.html", page.encode()), ("offers.csv", table.encode())]
-            if len(files[1][1]) > 2_500_000:       # email size limit: big tables go zipped
-                import io, zipfile
-                z = io.BytesIO()
-                with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
-                    zf.writestr("offers.csv", table)
-                files[1] = ("offers.zip", z.getvalue())
-            send(c["email"], f"EU Price Index weekly report: {brand}, {TODAY:%d %b %Y}", text, files,
-                 kind=f"report {c['id']}/{slug}")
-            n += 1
-    print(f"reports: sent {n}")
+            try:
+                ok = one_report(brand_report, c, brand, slug, folder, pairs)
+            except Exception:                       # one brand's trouble must not leave the other clients without a report
+                log_error(f"report {c['id']}/{slug}")
+                failed += 1
+                continue
+            n += ok
+            empty += not ok
+    print(f"reports: sent {n}, without data {empty}, failed {failed}")
+    if failed or empty:
+        raise Partly
+
+
+def one_report(brand_report, c, brand, slug, folder, pairs):
+    prev = sorted(p for p in glob.glob(os.path.join(folder, "*", "offers.csv"))
+                  if os.path.basename(os.path.dirname(p)) < TODAY.isoformat()
+                  and (c["id"] == "test" or os.path.exists(os.path.join(os.path.dirname(p), "sent"))))
+    out = os.path.join(folder, TODAY.isoformat())
+    mine = brand_pairs(pairs, brand)            # only databases where the brand appears at all
+    page, table, summ = brand_report.build(brand, mine, prev[-1] if prev else None, set(c.get("countries") or []) or None)
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "report.html"), "w", encoding="utf-8") as f:
+        f.write(page)
+    with open(os.path.join(out, "offers.csv"), "w", encoding="utf-8", newline="") as f:
+        f.write(table)
+    if summ["offers"] == 0:
+        note(f"report {c['id']}/{slug}: 0 offers found - NOT SENT, check the brand spelling and countries")
+        return False
+    text = (f"Hello{(' ' + c['contact']) if c.get('contact') else ''},\n\nYour weekly EU Price Index report for "
+            f"{brand} is attached: {summ['offers']} offers in {summ['shops']} shops, "
+            f"{summ['products_compared']} products compared between shops.\n\n"
+            f"Open report.html in any browser; offers.csv opens in Excel or Google Sheets.\n\nEU Price Index")
+    files = [("report.html", page.encode()), zipped("offers", table)]
+    send(c["email"], f"EU Price Index weekly report: {brand}, {TODAY:%d %b %Y}", text, files, kind=f"report {c['id']}/{slug}")
+    open(os.path.join(out, "sent"), "w").close()
+    return True
+
+
+def zipped(name, table):
+    """The table as an attachment; big ones go zipped (email size limit)."""
+    if len(table.encode()) <= 2_500_000:
+        return f"{name}.csv", table.encode()
+    import io, zipfile
+    z = io.BytesIO()
+    with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(f"{name}.csv", table)
+    return f"{name}.zip", z.getvalue()
+
+
+def alerts(db_dir):
+    """One email per client and run, only when something fell. The first run only remembers the prices."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import price_alerts as A
+    pairs = db_pairs(db_dir)
+    n = drops = failed = 0
+    for c in active_clients():
+        if not PLANS[c["plan"]].get("alerts"):
+            continue
+        try:
+            folder, found, states = client_dir("alerts", c["id"]), {}, {}
+            for brand in c["brands"]:
+                p = os.path.join(folder, slug_of(brand) + ".json")
+                old = {}
+                if os.path.exists(p):
+                    with open(p, encoding="utf-8") as f:
+                        old = json.load(f)
+                got, new = A.detect(old, A.read(brand_pairs(pairs, brand), brand, set(c.get("countries") or []) or None))
+                states[p] = A.prune(new, TODAY)
+                if got:
+                    found[brand] = got
+            if found:
+                total = sum(map(len, found.values()))
+                send(c["email"], f"Price drop alert: {', '.join(found)}, {TODAY:%d %b %Y}",
+                     f"Hello{(' ' + c['contact']) if c.get('contact') else ''},\n\n"
+                     f"These prices are more than 20% below their highest level of the last 7 days.\n\n{A.text(found)}\n\n"
+                     f"All {total} in the attached table. Prices in EUR at the ECB rate.\n\nEU Price Index",
+                     [zipped("price-drops", A.table(found))], kind=f"alert {c['id']}")
+                n += 1
+                drops += total
+            os.makedirs(folder, exist_ok=True)
+            for p, st in states.items():                       # only after the email: a failed one is tried again
+                with open(p + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump(st, f, ensure_ascii=False, indent=0, sort_keys=True)
+                os.replace(p + ".tmp", p)
+        except Exception:
+            log_error(f"alerts {c['id']}")
+            failed += 1
+    print(f"alerts: emails {n}, price drops {drops}, failed {failed}")
+    if failed:
+        raise Partly
+
+
+def steps(*fs):
+    """Every step runs even when an earlier one failed; the run is still marked failed at the end."""
+    bad = False
+    for f in fs:
+        try:
+            f()
+        except Partly:
+            bad = True
+        except Exception as e:
+            log_error("step")
+            print(f"billing step failed ({type(e).__name__}); details in the private repository, billing/errors.log")
+            bad = True
+    if bad:
+        raise Partly
 
 
 def main(argv):
@@ -468,7 +662,7 @@ def main(argv):
         elif cmd == "renew":
             renew()
         elif cmd == "cycle":
-            intake(); payments(); renew()
+            steps(intake, payments, renew)
         elif cmd == "bankcheck":
             for l in invoice_pdf.check(invoice_pdf.seller()[0]):
                 print("bank details " + l)
@@ -480,15 +674,23 @@ def main(argv):
             monocheck()
         elif cmd == "reports":
             reports(argv[1])
+        elif cmd == "alerts":
+            alerts(argv[1])
+        elif cmd == "daily":
+            steps(lambda: reports(argv[1]), lambda: alerts(argv[1]))
+        elif cmd == "needs":
+            needs(argv[1])
         else:
             print(__doc__)
             return 2
         status_file()
         return 0
+    except Partly:
+        status_file()
+        print(f"billing {cmd}: some items failed; details in the private repository, billing/errors.log and events.log")
+        return 1
     except Exception as e:                       # details only in the private repo, never in the public log
-        os.makedirs(B, exist_ok=True)
-        with open(os.path.join(B, "errors.log"), "a", encoding="utf-8") as f:
-            f.write(f"--- {datetime.now(timezone.utc):%Y-%m-%d %H:%M} {cmd}\n{traceback.format_exc()}\n")
+        log_error(cmd)
         print(f"billing {cmd}: failed ({type(e).__name__}); details in the private repository, billing/errors.log")
         return 1
 

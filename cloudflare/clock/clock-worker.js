@@ -10,9 +10,15 @@ const REPO = "arvened/storewatch-engine";
 const JOBS = {
   "7 2 * * *":  { workflow: "collect-all.yml",    inputs: { mode: "run", auto: "1" } },
   "47 4 * * *": { workflow: "coffee-markets.yml", inputs: { auto: "1" } },
-  // orders from order.eupriceindex.com get their invoice within ~15 minutes, 07:00-22:45 Kyiv (23.12.2026)
-  "*/15 5-20 * * *": { workflow: "billing.yml", inputs: {} },
+  // orders from order.eupriceindex.com get their invoice within ~15 minutes, day and night (24.12.2026)
+  "*/15 * * * *": { workflow: "billing.yml", inputs: {} },
 };
+// Client reports and price-drop alerts: after the nightly collection, and again after its backup run (UTC).
+// They take the place of that quarter hour's billing check, because both jobs write to the same private folder.
+const DAILY = new Set(["10:15", "13:15"]);
+const pick = (cron, time) =>
+  cron === "*/15 * * * *" && DAILY.has(new Date(time).toISOString().slice(11, 16))
+    ? { workflow: "billing-reports.yml", inputs: {} } : JOBS[cron];
 
 async function dispatch(token, job) {
   const r = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/${job.workflow}/dispatches`, {
@@ -30,12 +36,12 @@ async function dispatch(token, job) {
 
 export default {
   async scheduled(event, env, ctx) {
-    const job = JOBS[event.cron];
+    const job = pick(event.cron, event.scheduledTime);
     if (!job) { console.log("no job for", event.cron); return; }
     console.log(await dispatch(env.GITHUB_TOKEN, job));
   },
   async fetch() {
-    return new Response("EU Price Index clock. Starts daily collections at 02:07 and 04:47 UTC and the billing check every 15 minutes, 05:00-20:45 UTC.\n",
+    return new Response("EU Price Index clock. Starts daily collections at 02:07 and 04:47 UTC and the billing check every 15 minutes.\n",
       { headers: { "content-type": "text/plain" } });
   },
 };
