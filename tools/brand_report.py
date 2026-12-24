@@ -9,8 +9,12 @@ prints a one-line JSON summary (counts only) to stdout.
 Report parts (as promised on eupriceindex.com/brands/):
   coverage (shops, countries, offers) · same product, different price (largest gaps) ·
   price level by country · discounting · changes since last week (when PREV_OFFERS.csv is given).
+
+Fair comparison (decision 24.12.2026): testers / unboxed items and samples are never compared with the regular
+product; a shop in a non-euro country that shows euros is not converted twice; an offer below half or above twice
+the usual price of the product is not counted as a gap, it is listed under "Unusual prices" to be checked by hand.
 """
-import csv, html, io, json, os, statistics as st, sys
+import csv, html, io, json, os, re, statistics as st, sys
 from collections import defaultdict
 from datetime import datetime, timezone
 from urllib.parse import urlparse
@@ -20,6 +24,52 @@ import brandmatch as B
 import pet_index as P
 
 TOP_GAPS = 25
+ODD_LOW, ODD_HIGH = 0.5, 2.0      # share of the product's median price; outside = "unusual", not a gap
+SAMPLE_ML = 5                     # a perfume of 5 ml or less is a sample
+MIN_EURO_PRODUCTS = 3             # products needed to tell that a shop shows euros
+TESTER = re.compile(r"\b(tester\w*|unboxed|no box|without box|ohne (?:ovp|box|verpackung|karton)|sans (?:boite|emballage)"
+                    r"|senza (?:scatola|confezione)|sin caja|zonder doos(?:je)?|bez (?:pudelka|opakow\w*|krabicky|krabice|kartonika)"
+                    r"|fara cutie)\b|без опаковк")
+
+
+def kind(r):
+    """'tester', 'sample' or 'regular'. 'Scatolato' (Italian: boxed) is regular."""
+    title = r[9].lower()
+    if TESTER.search(title) or TESTER.search(B.unaccent(title).replace("ł", "l")) or "tester" in r[6]:
+        return "tester"
+    if r[4] and all(re.fullmatch(r"[\d.]+ml", x) and float(x[:-2]) <= SAMPLE_ML for x in r[4]):
+        return "sample"
+    return "regular"
+
+
+def parts(rows):
+    """Groups of the same product, each of one kind."""
+    for k in ("regular", "tester", "sample"):
+        for cl in B.cluster([r for r in rows if kind(r) == k]):
+            yield from ((k, p) for p in P.refine(cl))
+
+
+def euro_shops(rows):
+    """Shops in non-euro countries whose prices were already euros: converted, they sit 1/rate below everyone else.
+    Same test as the public pages (pet_index.build)."""
+    ratio = defaultdict(list)
+    for _, part in parts(rows):
+        euro = [r[7] for r in part if r[2] not in P.CURRENCY]
+        if euro:
+            for r in part:
+                if r[2] in P.CURRENCY:
+                    ratio[(r[1], r[2])].append(r[7] / st.median(euro))
+    out = {}
+    for (u, cc), v in ratio.items():
+        rate = P.RATES.get(P.CURRENCY[cc], 1)
+        if len(v) >= MIN_EURO_PRODUCTS and rate > 2 and st.median(v) < 1.8 / rate:
+            out[u] = rate
+    return out
+
+
+def fix_euro(rows):
+    fix = euro_shops(rows)
+    return [(*r[:7], r[7] * fix[r[1]], (r[8] or 0) * fix[r[1]], *r[9:]) if r[1] in fix else r for r in rows]
 
 
 def shop(url):
@@ -39,33 +89,52 @@ def offers(rows, day):
         out.append({"shop": shop(url), "country": cc, "product": title, "size": P.human_size(sz),
                     "barcode": gtin, "price_eur": f"{price:.2f}",
                     "old_price_eur": f"{comp:.2f}" if comp and comp > price else "",
-                    "in_stock": "yes", "checked": day})
+                    "in_stock": "yes", "checked": day, "type": kind((b, url, cc, gtin, sz, n, tk, price, comp, title))})
     out.sort(key=lambda o: (o["product"].lower(), o["country"], o["shop"]))
     return out
 
 
+def name(r):
+    """Product name for the report, without leftovers of the shop's own size field."""
+    t = re.sub(r"\s*(?:Размер|Вид|Formato|Capacit[àa]|Pojemność|Size)\s*:.*$", "", r[9], flags=re.I)
+    size = P.human_size(r[4])
+    lab = P.label(t, "").rstrip(" ,(-–|")
+    return f"{lab}, {size}" if size else lab
+
+
 def gaps(rows):
-    """Same product in 2+ shops: cheapest vs dearest."""
-    res = []
-    for cl in B.cluster(rows):
-        for part in P.refine(cl):
-            by_shop = {}
-            for r in part:
-                k = shop(r[1])
-                if k not in by_shop or r[7] < by_shop[k][7]:
-                    by_shop[k] = r
-            if len(by_shop) < 2:
-                continue
-            lo = min(by_shop.values(), key=lambda r: r[7])
-            hi = max(by_shop.values(), key=lambda r: r[7])
-            if lo[7] <= 0:
-                continue
-            res.append({"product": P.label(lo[9], P.human_size(lo[4])), "shops": len(by_shop),
-                        "low": lo[7], "low_shop": shop(lo[1]), "low_cc": lo[2],
-                        "high": hi[7], "high_shop": shop(hi[1]), "high_cc": hi[2],
-                        "gap_pct": (hi[7] / lo[7] - 1) * 100, "rows": part})
+    """Same regular product in 2+ shops: cheapest vs dearest. Returns (gaps, unusual offers)."""
+    res, odd = [], []
+    for k, part in parts(rows):
+        if k != "regular":
+            continue
+        by_shop = {}
+        for r in part:
+            s = shop(r[1])
+            if s not in by_shop or r[7] < by_shop[s][7]:
+                by_shop[s] = r
+        if len(by_shop) < 2:
+            continue
+        med = st.median(r[7] for r in by_shop.values())
+        lo, hi = (f(r[7] for r in by_shop.values()) for f in (min, max))
+        if len(by_shop) == 2 and hi / lo > ODD_HIGH:      # two shops, very far apart: no way to tell which is right
+            odd += [(r, None) for r in by_shop.values()]
+            continue
+        bad = {s for s, r in by_shop.items() if not ODD_LOW <= r[7] / med <= ODD_HIGH}
+        odd += [(by_shop[s], med) for s in bad]
+        good = {s: r for s, r in by_shop.items() if s not in bad}
+        if len(good) < 2:
+            continue
+        lo = min(good.values(), key=lambda r: r[7])
+        hi = max(good.values(), key=lambda r: r[7])
+        res.append({"product": name(lo), "shops": len(good),
+                    "low": lo[7], "low_shop": shop(lo[1]), "low_cc": lo[2],
+                    "high": hi[7], "high_shop": shop(hi[1]), "high_cc": hi[2],
+                    "gap_pct": (hi[7] / lo[7] - 1) * 100,
+                    "rows": [r for r in part if shop(r[1]) in good and ODD_LOW <= r[7] / med <= ODD_HIGH]})
     res.sort(key=lambda g: g["gap_pct"], reverse=True)
-    return res
+    odd.sort(key=lambda o: (name(o[0]).lower(), o[0][7]))
+    return res, odd
 
 
 def country_levels(gs):
@@ -105,7 +174,7 @@ def changes(cur, prev_path):
             "up": up, "down": down, "top": moves[:10]}
 
 
-def render(brand, day, rows, offs, gs, levels, chg):
+def render(brand, day, rows, offs, gs, levels, chg, odd=()):
     e = html.escape
     shops = {o["shop"] for o in offs}
     ccs = sorted({o["country"] for o in offs if o["country"] != "EU"})
@@ -131,7 +200,7 @@ td,th{{border-bottom:1px solid #e5e5e5;padding:5px 6px;text-align:left;vertical-
         p.append(f"<tr><td>{e(cc)}</td><td class=n>{len(by_cc[cc][0])}</td><td class=n>{by_cc[cc][1]}</td></tr>")
     p.append("</table>")
     p.append(f"<h2>Same product, different price</h2><p class=muted>{len(gs)} products are sold in 2 or more shops. "
-             f"Largest gaps first.</p>")
+             f"Largest gaps first. Testers, unboxed items and samples are not compared.</p>")
     if gs:
         p.append("<table><tr><th>Product</th><th class=n>Shops</th><th>Cheapest</th><th>Dearest</th><th class=n>Gap</th></tr>")
         for g in gs[:TOP_GAPS]:
@@ -139,6 +208,15 @@ td,th{{border-bottom:1px solid #e5e5e5;padding:5px 6px;text-align:left;vertical-
                      f"<td>€{g['low']:.2f} · {e(g['low_shop'])} ({e(g['low_cc'])})</td>"
                      f"<td>€{g['high']:.2f} · {e(g['high_shop'])} ({e(g['high_cc'])})</td>"
                      f"<td class=n>{g['gap_pct']:.0f}%</td></tr>")
+        p.append("</table>")
+    if odd:
+        p.append("<h2>Unusual prices</h2><p class=muted>Below half or above twice the usual price of the same product, or "
+                 "two shops too far apart. Often a wrong size or a mistake in the shop. Not counted in this report: "
+                 "please open the shop's page before acting.</p>"
+                 "<table><tr><th>Product</th><th>Shop</th><th class=n>Price</th><th class=n>Usual price</th></tr>")
+        for o, med in odd[:TOP_GAPS]:
+            p.append(f"<tr><td>{e(name(o))}</td><td>{e(shop(o[1]))} ({e(o[2])})</td><td class=n>€{o[7]:.2f}</td>"
+                     f"<td class=n>{f'€{med:.2f}' if med else 'not clear'}</td></tr>")
         p.append("</table>")
     p.append("<h2>Price level by country</h2>")
     if levels:
@@ -172,20 +250,20 @@ td,th{{border-bottom:1px solid #e5e5e5;padding:5px 6px;text-align:left;vertical-
 
 def build(brand, pairs, prev=None, countries=None, day=None):
     day = day or datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    rows = brand_rows(P.load(pairs), brand)
+    rows = fix_euro(brand_rows(P.load(pairs), brand))
     if countries:
         rows = [r for r in rows if r[2] in countries]
     offs = offers(rows, day)
-    gs = gaps(rows)
+    gs, odd = gaps(rows)
     levels = country_levels(gs)
     chg = changes(offs, prev)
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=list(offs[0].keys()) if offs else
-                       ["shop", "country", "product", "size", "barcode", "price_eur", "old_price_eur", "in_stock", "checked"])
+                       ["shop", "country", "product", "size", "barcode", "price_eur", "old_price_eur", "in_stock", "checked", "type"])
     w.writeheader()
     w.writerows(offs)
-    summary = {"offers": len(offs), "shops": len({o["shop"] for o in offs}), "products_compared": len(gs)}
-    return render(brand, day, rows, offs, gs, levels, chg), buf.getvalue(), summary
+    summary = {"offers": len(offs), "shops": len({o["shop"] for o in offs}), "products_compared": len(gs), "unusual": len(odd)}
+    return render(brand, day, rows, offs, gs, levels, chg, odd), buf.getvalue(), summary
 
 
 def main(argv):

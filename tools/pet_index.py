@@ -124,6 +124,7 @@ def load(pairs):
                 if not price or price <= 0 or not avail:
                     continue
                 full = f"{title or ''} {'' if (vt or '').lower() in ('default title', 'default') else vt or ''}".strip()
+                full = B.re.sub(r"^\s*ProductGroup\s+\d+\s*", "", full)      # a shop's internal prefix, not a name
                 raw.append((B.norm_brand(clean_vendor(vendor, title)), url, cc, (gtin or "").strip(),
                             "" if junk_title(full) else full, float(price) * rate, (comp or 0) * rate))
     known = Counter(r[0] for r in raw if r[0] not in B.SKIP_BRAND and len(r[0]) >= 3)
