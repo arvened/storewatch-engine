@@ -86,12 +86,12 @@ jobs:
         if: steps.gate.outputs.ok == 'true'
         run: |
           NICHE=petfood python3 engine/tools/pet_index.py data/pages/petfood \
-            $(for f in /tmp/db/pet-??.db; do case "$f" in *-us.db|*-br.db|*-mx.db) continue;; esac; n=$(basename "$f" .db); echo "$f:$n"; done)
+            $(for f in /tmp/db/pet-??.db; do case "$f" in *-us.db|*-br.db|*-mx.db|*-ca.db|*-cl.db|*-co.db) continue;; esac; n=$(basename "$f" .db); echo "$f:$n"; done)
       - name: Build beauty page
         if: steps.gate.outputs.ok == 'true'
         run: |
           NICHE=cosmetics python3 engine/tools/pet_index.py data/pages/beauty \
-            $(for f in /tmp/db/cosmetics-??.db /tmp/db/kbeauty.db /tmp/db/perfume.db; do case "$f" in *-us.db|*-br.db|*-mx.db) continue;; esac; [ -f "$f" ] && echo "$f:$(basename "$f" .db)"; done)
+            $(for f in /tmp/db/cosmetics-??.db /tmp/db/kbeauty.db /tmp/db/perfume.db; do case "$f" in *-us.db|*-br.db|*-mx.db|*-ca.db|*-cl.db|*-co.db) continue;; esac; [ -f "$f" ] && echo "$f:$(basename "$f" .db)"; done)
       - name: Build brand lookup (check.eupriceindex.com)
         if: steps.gate.outputs.ok == 'true'
         run: |
@@ -102,7 +102,7 @@ jobs:
           for n in reg:
               if n.get("adult") or not n.get("on") or n["id"].startswith(("eu-adult", "clients", "green", "pl-toys")):
                   continue
-              if n.get("cc") in ("us", "br", "mx"):   # new regions stay off public pages until the owner says «публикуй»
+              if n.get("cc") in ("us", "br", "mx", "ca", "cl", "co"):   # Americas (Precivista) never on EU pages; new regions off until «публикуй»
                   continue
               f = f"/tmp/db/{n['id']}.db"
               if os.path.exists(f):

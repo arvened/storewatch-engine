@@ -24,7 +24,11 @@ MAX_RATIO = 3.0
 NON_EUR = {"uk": "GBP", "pl": "PLN", "cz": "CZK", "hu": "HUF", "ro": "RON", "bg": "BGN", "se": "SEK",
            "dk": "DKK", "no": "NOK", "ch": "CHF",
            # new regions (decision 21.12.2026): ".com" shops of the USA carry "(US)" in the store-list name
-           "us": "USD", "br": "BRL", "mx": "MXN"}
+           "us": "USD", "br": "BRL", "mx": "MXN",
+           # Precivista (decision 24.12.2026): Canada and Chile by domain or tag
+           "ca": "CAD", "cl": "CLP"}
+# Tag only, never the domain: ".co" is used by shops all over the world, so Colombia needs "(CO)" in the name.
+TAG_ONLY = {"co": "COP"}
 
 
 def store_currency(name: str, url: str) -> str:
@@ -32,7 +36,7 @@ def store_currency(name: str, url: str) -> str:
     tld = host.rsplit(".", 1)[-1]
     if tld in NON_EUR:
         return NON_EUR[tld]
-    for cc, cur in NON_EUR.items():
+    for cc, cur in {**NON_EUR, **TAG_ONLY}.items():
         if f"({cc.upper()})" in (name or ""):
             return cur
     return "EUR"

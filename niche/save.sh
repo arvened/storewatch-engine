@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Save one job's output to the private data repository (and the database to branch "db").
-# Used by collect-all.yml. Env: DATA_TOKEN, DATA_REPO; NO_DB=1 skips the database.
+# Used by collect-all.yml and collect-americas.yml. Env: DATA_TOKEN, DATA_REPO; NO_DB=1 skips the database.
+# Precivista (decision 24.12.2026, Americas in their own folder us/ and own R2 prefix):
+#   STATUS_DIR = where saved.csv goes (default data/status), R2_PREFIX = prefix of the R2 key (default none).
+#   Both defaults keep the EU night exactly as before.
 set -e
+ST="${STATUS_DIR:-data/status}"
 git config --global user.name "storewatch-bot"
 git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 # 0) Copy to Cloudflare R2 (decision 15.12.2026): only the niche's own stores, and only while R2 stays <= 8 GB
@@ -14,13 +18,13 @@ if [ -z "${NO_DB:-}" ] && [ -f db-out/storewatch.db.gz ] && [ -n "${R2_ACCESS_KE
       # Pilot on cosmetics-de + cards 24.12 was clean, so all niches from 24.12; the git database keeps its 30 days.
       python3 tools/r2_keep.py "$T/s.db" 2 || echo "r2 copy: trim skipped, full copy saved"
       gzip -6 -c "$T/s.db" > "$T/s.gz"; }
-    KEY="db/$N/storewatch.db.gz"; NEW=$(stat -c %s "$T/s.gz" 2>/dev/null || echo 0)
+    KEY="${R2_PREFIX:-}db/$N/storewatch.db.gz"; NEW=$(stat -c %s "$T/s.gz" 2>/dev/null || echo 0)
     TOT=$(bash niche/r2.sh total 2>/dev/null); OLD=$(bash niche/r2.sh size "$KEY" 2>/dev/null)
     if [ "$NEW" -gt 0 ] && [ -n "$TOT" ]; then
       AFTER=$(( TOT - ${OLD:-0} + NEW ))
       if [ "$AFTER" -le 8000000000 ]; then
         bash niche/r2.sh put "$T/s.gz" "$KEY" && echo "R2: $N saved, total $(( AFTER / 1000000 )) MB of 10000" \
-          && [ -s db-out/saved_day ] && mkdir -p data/status && echo "$(date -u +%F),$N,r2,$(cat db-out/saved_day)" >> data/status/saved.csv
+          && [ -s db-out/saved_day ] && mkdir -p "$ST" && echo "$(date -u +%F),$N,r2,$(cat db-out/saved_day)" >> "$ST/saved.csv"
       else
         echo "R2 LIMIT: $N not saved, total would be $(( AFTER / 1000000 )) MB > 8000"
       fi
@@ -47,7 +51,7 @@ if [ -z "${NO_DB:-}" ] && [ -f db-out/storewatch.db.gz ]; then
     if git push -q -f "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git" "$B" > /tmp/dbpush.log 2>&1; then
       # archive control (main law 20.12.2026): which data day this saved database holds
       # only a run that collected writes a row (a backup run that skipped the niche has no saved_day)
-      if [ -s saved_day ]; then mkdir -p ../data/status && echo "$(date -u +%F),${B#db-},db,$(cat saved_day)" >> ../data/status/saved.csv; fi
+      if [ -s saved_day ]; then mkdir -p "../$ST" && echo "$(date -u +%F),${B#db-},db,$(cat saved_day)" >> "../$ST/saved.csv"; fi
       exit 0
     fi
     sleep $((i * 10))
