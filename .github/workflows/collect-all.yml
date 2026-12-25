@@ -158,6 +158,8 @@ jobs:
             # pilot niches (rule 21.12.2026): a new engine feature is switched on here first, behind
             # [ "${PILOT:-}" = "1" ], and goes to all niches only after the archive check is clean
             [ "$(get .pilot)" = "true" ] && echo "PILOT=1"
+            # quarantine for every niche since 25.12.2026; "quarantine": false in the registry leaves a niche out
+            [ "$(echo "$E" | jq -r '.quarantine == false')" = "true" ] && echo "QUARANTINE_OFF=1"
             # price outlier bound, opt-in per niche (23.12.2026, first tea): "outlier": 100
             O=$(get .outlier); case "$O" in ''|*[!0-9.]*) ;; *) echo "OUTLIER_X=$O";; esac
           } >> "$GITHUB_ENV"

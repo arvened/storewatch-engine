@@ -69,10 +69,11 @@ STATUS=0
   else
     python -m storewatch export --market "$NICHE" --gtin --csv "$DATA_DIR/history/$NICHE/$DAY.csv.gz"
   fi
-  # Gate checklist (Eduard «Все пять», 23.12.2026): pilot niches move stale, zero-price, collapsed-shop and
-  # ±40% jump rows from the day's history to quarantine/<niche>/<day>.csv.gz (moved, never deleted).
-  # All niches only after a night with a clean archive control (rule 21.12.2026).
-  if [ "${PILOT:-}" = "1" ] && [ -s "$DATA_DIR/history/$NICHE/$DAY.csv.gz" ]; then
+  # Gate checklist (Eduard «Все пять», 23.12.2026; all niches since «Делай, как считаешь нужным», 25.12.2026,
+  # after two clean pilot nights): stale, zero-price and collapsed-shop rows leave the day's history for
+  # quarantine/<niche>/ (moved, never deleted); ±40% jumps stay in the history and are only listed there.
+  # A niche with "quarantine": false in the registry is left out (QUARANTINE_OFF=1).
+  if [ "${QUARANTINE_OFF:-}" != "1" ] && [ -s "$DATA_DIR/history/$NICHE/$DAY.csv.gz" ]; then
     python niche/quarantine.py "$DATA_DIR/history/$NICHE" "$DATA_DIR/quarantine/$NICHE" "$DAY" \
       || echo "quarantine failed: $? (history left as exported)"
   fi
