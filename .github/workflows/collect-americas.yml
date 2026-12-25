@@ -1,0 +1,291 @@
+name: Collect Americas (Precivista)
+
+# Precivista (decisions 24.12.2026): the Americas share the engine, R2 and the checks with EU Price Index,
+# but their niches live in their own folder of the private data repo, us/:
+#   us/niches.json (registry), us/stores/, us/history/, us/reports/, us/logs/, us/usage.csv, us/status/
+# and in their own R2 prefix us/db/<id>/. Countries: USA, Canada, Mexico, Brazil, Chile, Colombia.
+#
+# Why a separate run (25.12.2026, Eduard: «Да, готовь все»): the EU night already takes 02:07 -> ~09:30 UTC
+# with 6 niches side by side. The Americas run in their own queue, so a new country can never make the EU
+# night longer or break its archive control (main law 20.12.2026). This run has its own archive control,
+# its own automatic retry and its own summary (us/status/latest.md); a gap fails the run, as in EU.
+# New countries are switched on one per night ("on": true in us/niches.json), only after a clean night.
+on:
+  schedule:
+    - cron: "17 6 * * *"     # 06:17 UTC = night in the Americas, after the EU run has started
+    - cron: "47 9 * * *"     # backup: GitHub sometimes skips a schedule; collected niches are skipped
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "optional: collect only these codes (space separated), empty = all enabled"
+        default: ""
+      mode:
+        description: "run = daily collection, check = only test every store"
+        type: choice
+        options: [run, check]
+        default: run
+      auto:
+        description: "1 = skip niches already collected today"
+        default: ""
+      retry:
+        description: "1 = automatic one-time retry of niches that were not saved (started by the summary)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: niche-engine-americas   # never two Americas runs at once; independent of the EU run
+  cancel-in-progress: false
+
+env:
+  DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+  SUB: us
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      any: ${{ steps.plan.outputs.any }}
+    steps:
+      - name: Get registry
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+          sparse-checkout: |
+            us/niches.json
+            us/status/retry.csv
+          sparse-checkout-cone-mode: false
+      - id: plan
+        env:
+          ONLY: ${{ github.event.inputs.only }}
+          MODE: ${{ github.event.inputs.mode }}
+          RETRY: ${{ github.event.inputs.retry }}
+        run: |
+          REG="data/$SUB/niches.json"
+          # no registry yet (the data change is merged after this file): nothing to do, not an error
+          [ -s "$REG" ] || { echo "no $SUB registry yet"; echo "matrix=[]" >> "$GITHUB_OUTPUT"; exit 0; }
+          ONLY=$(printf '%s' "$ONLY" | tr '[:upper:]' '[:lower:]')
+          if [ "$RETRY" = "1" ]; then ONLY=$(grep "^$(date -u +%F)," "data/$SUB/status/retry.csv" 2>/dev/null | tail -1 | cut -d, -f2); [ -n "$ONLY" ] || ONLY="-none-"; for c in $ONLY; do echo "::add-mask::$c"; done; fi
+          DAY=$(( $(date -u +%s) / 86400 ))
+          [ "$MODE" = "check" ] && DAY=-1
+          M=$(jq -c --arg only "$ONLY" --argjson day "$DAY" '
+                [.niches | to_entries[] | select(.value.on != false) | .value.id as $id
+                 | (.value.every // 1) as $every
+                 | select(if $only != "" then (($only | split(" ")) | index($id))
+                          else ($day < 0 or $every <= 1 or ((($day + .key) % $every) == 0)) end)
+                 | .key]' "$REG")
+          N=$(echo "$M" | jq length)
+          echo "entries: $N"
+          echo "matrix=$M" >> "$GITHUB_OUTPUT"
+          if [ "$N" -gt 0 ]; then echo "any=true" >> "$GITHUB_OUTPUT"; fi
+
+  collect:
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    name: niche ${{ matrix.i }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      max-parallel: 4              # the account runs up to 20 jobs at once; EU uses 6
+      fail-fast: false
+      matrix:
+        i: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      STOREWATCH_DELAY: "0.5"
+      STOREWATCH_WORKERS: "6"
+      GTIN_FILL_PER_STORE: "150"
+      EBAY_MAX_CALLS: "1500"
+      STOREWATCH_BROWSER: "1"
+      STOREWATCH_BROWSER_PAGES: "80"
+    steps:
+      - name: Get engine
+        uses: actions/checkout@v4
+
+      - name: Get private data
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+          persist-credentials: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Browser for script-built shops (Playwright + Chromium; a failure only turns it off)
+        continue-on-error: true
+        run: |
+          pip install -q playwright
+          python -m playwright install --with-deps chromium > /dev/null
+
+      - name: Read entry and store list (private)
+        id: list
+        env:
+          I: ${{ matrix.i }}
+        run: |
+          E=$(jq -c ".niches[$I]" "data/$SUB/niches.json")
+          get() { echo "$E" | jq -r "$1 // empty"; }
+          ID=$(get .id); echo "::add-mask::$ID"
+          F=$(get .stores)
+          {
+            echo "NICHE=$ID"
+            echo "STOREWATCH_MAX_PAGES=$(get .pages)"
+            M=$(get .minutes); M=${M:-60}
+            echo "LIMIT_MIN=$M"
+            echo "RUN_LIMIT_MIN=$(( M > 40 ? M - 25 : 15 ))"
+            [ "$(get .gtin)" = "true" ] && echo "GTIN_COMPARE=1"
+            [ "$(get .pilot)" = "true" ] && echo "PILOT=1"
+            O=$(get .outlier); case "$O" in ''|*[!0-9.]*) ;; *) echo "OUTLIER_X=$O";; esac
+          } >> "$GITHUB_ENV"
+          # store files are paths inside the data repo, e.g. us/stores/cosmetics-ca.txt
+          if [ -n "$F" ] && [ -s "data/$F" ]; then cp "data/$F" "$RUNNER_TEMP/stores.txt"
+          else echo "no store list - skipped"; exit 0; fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - name: Get this niche's database (private branch db-<id>; a new niche starts empty)
+        if: steps.list.outputs.ok == 'true' && github.event.inputs.mode != 'check'
+        env:
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+        run: |
+          U="https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git"
+          # no fallback to the shared EU starter database: Americas niches start clean
+          git clone -q --depth 1 -b "db-$NICHE" "$U" db 2>/dev/null || { mkdir -p db; echo "no database yet"; }
+          if ls db/storewatch.db.gz.part-* > /dev/null 2>&1; then cat db/storewatch.db.gz.part-* > db/storewatch.db.gz; fi
+
+      - name: Check stores (output stays private)
+        if: steps.list.outputs.ok == 'true' && github.event.inputs.mode == 'check'
+        run: |
+          mkdir -p "data/$SUB/logs"
+          LOG="data/$SUB/logs/$(date -u +%F)-$NICHE-check.log"
+          ok=0; bad=0
+          while IFS= read -r line; do
+            line=${line%%#*}; url=$(echo "${line%%|*}" | tr -d '[:space:]')
+            [ -z "$url" ] && continue
+            host=${url#*://}; host=${host%%/*}; echo "::add-mask::$host"
+            echo "== $url" >> "$LOG"
+            # up to 15 min per shop: Latin American shops answer slowly (check 25.12.2026)
+            if STOREWATCH_BROWSER_PAGES=15 timeout 900 python -m storewatch check "$url" >> "$LOG" 2>&1; then ok=$((ok+1)); else bad=$((bad+1)); fi
+          done < "$RUNNER_TEMP/stores.txt"
+          echo "check finished: ok=$ok bad=$bad (details in the private repository, $SUB/logs/)"
+
+      - name: Collect (output stays private)
+        if: steps.list.outputs.ok == 'true' && github.event.inputs.mode != 'check'
+        env:
+          DB_DIR: db-out
+          AUTO_RUN: ${{ github.event.inputs.auto }}
+          RETRY: ${{ github.event.inputs.retry }}
+          EBAY_CLIENT_ID: ${{ secrets.EBAY_CLIENT_ID }}
+          EBAY_CLIENT_SECRET: ${{ secrets.EBAY_CLIENT_SECRET }}
+        run: |
+          # everything run.sh writes (history, reports, logs, usage.csv) goes to data/us/
+          export DATA_DIR="data/$SUB"
+          mkdir -p db-out
+          if [ -f db/storewatch.db.gz ]; then cp db/storewatch.db.gz db-out/; fi
+          NICHE_STORES="$(cat "$RUNNER_TEMP/stores.txt")"
+          export NICHE_STORES
+          timeout --kill-after=60 "$(( (${LIMIT_MIN:-60} + 20) * 60 ))" bash niche/run.sh || echo "run ended: $?"
+
+      - name: Save to private repository
+        if: always() && steps.list.outputs.ok == 'true'
+        env:
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: STATUS_DIR="data/$SUB/status" R2_PREFIX="$SUB/" bash niche/save.sh
+
+  summary:
+    needs: [plan, collect]
+    if: ${{ !cancelled() && needs.plan.outputs.any == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write              # start the automatic retry run
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+          persist-credentials: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: One summary for the Americas (private, us/status/latest.md)
+        run: |
+          mkdir -p "data/$SUB/status"
+          python niche/status.py --registry "data/$SUB/niches.json" --usage "data/$SUB/usage.csv" \
+            --out "data/$SUB/status/latest.md"
+      - name: Storage (Cloudflare R2, shared with EU; free up to 10 GB; save stops at 8 GB)
+        continue-on-error: true
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          T=$(bash niche/r2.sh total) || T=""
+          A=$(bash niche/r2.sh size "$SUB/") || A=""
+          if [ -n "$T" ]; then L="R2: used $(awk "BEGIN{printf \"%.2f\", $T/1e9}") GB of 10, Americas $(awk "BEGIN{printf \"%.3f\", ${A:-0}/1e9}") GB"; else L="R2: not reachable"; fi
+          printf '\n## Storage\n- %s\n' "$L" >> "data/$SUB/status/latest.md"; echo "$L"
+      - name: Archive control - every niche saved today? (main law 20.12.2026)
+        id: archive
+        if: github.event.inputs.mode != 'check'
+        continue-on-error: true
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          ONLY: ${{ github.event.inputs.only }}
+          RETRY: ${{ github.event.inputs.retry }}
+        run: |
+          if [ "$RETRY" = "1" ]; then ONLY=$(grep "^$(date -u +%F)," "data/$SUB/status/retry.csv" 2>/dev/null | tail -1 | cut -d, -f2); fi
+          for c in $ONLY; do echo "::add-mask::$c"; done
+          echo "ONLY=$ONLY" >> "$GITHUB_ENV"
+          python niche/archive_check.py --registry "data/$SUB/niches.json" --usage "data/$SUB/usage.csv" \
+            --saved "data/$SUB/status/saved.csv" --history "data/$SUB/history" --out "data/$SUB/status/latest.md" \
+            ${R2_ACCESS_KEY_ID:+--expect-r2} --only "$ONLY" --list-file "$RUNNER_TEMP/gap_niches.txt" \
+            --gate-file "data/$SUB/status/gate/$(date -u +%F).json"
+      - name: Automatic retry, once a day, of the niches that were not saved
+        id: retry
+        if: steps.archive.outputs.gaps != '0' && steps.archive.outputs.gaps != '' && github.event.inputs.retry != '1' && github.event.inputs.only == '' && github.event.inputs.mode != 'check'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NICHES=$(cat "$RUNNER_TEMP/gap_niches.txt")
+          D=$(date -u +%F); R="data/$SUB/status/retry.csv"
+          if grep -q "^$D," "$R" 2>/dev/null; then echo "retry already started today"; exit 0; fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/collect-americas.yml/dispatches" \
+            -f ref="$GITHUB_REF_NAME" -f "inputs[retry]=1" \
+            && echo "$D,$NICHES" >> "$R" \
+            && echo "started=1" >> "$GITHUB_OUTPUT" \
+            && printf -- '- Автоповтор запущен для: %s. Сообщение Эдуарду — только если и повтор не поможет.\n' "$NICHES" >> "data/$SUB/status/latest.md"
+      - name: Keep a dated copy
+        run: cp "data/$SUB/status/latest.md" "data/$SUB/status/$(date -u +%F).md"
+      - name: Save summary
+        env:
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+          NO_DB: "1"
+        run: bash niche/save.sh
+      - name: Tell Eduard (Telegram) only when the retry did not help or could not start
+        if: steps.archive.conclusion != 'skipped' && steps.archive.outputs.gaps != '0' && steps.retry.outputs.started != '1'
+        continue-on-error: true
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+        run: |
+          python niche/archive_check.py --registry "data/$SUB/niches.json" --usage "data/$SUB/usage.csv" \
+            --saved "data/$SUB/status/saved.csv" --history "data/$SUB/history" --out "$RUNNER_TEMP/again.md" \
+            ${R2_ACCESS_KEY_ID:+--expect-r2} --only "$ONLY" --telegram
+      - name: Fail the run on archive gaps that the retry did not fix (details in us/status/latest.md, "Архив")
+        if: steps.archive.conclusion != 'skipped' && steps.archive.outputs.gaps != '0' && steps.retry.outputs.started != '1'
+        run: |
+          echo "::error::Archive gaps in ${{ steps.archive.outputs.gaps }} Americas niche(s): a day was not saved. See us/status/latest.md (section Архив) in the private repository."
+          exit 1
+      - name: Note the retry (not an error yet)
+        if: steps.retry.outputs.started == '1'
+        run: echo "::warning::${{ steps.archive.outputs.gaps }} Americas niche(s) not saved, automatic retry started (list in the private us/status/retry.csv)"

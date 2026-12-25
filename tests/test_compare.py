@@ -55,6 +55,11 @@ class Compare(unittest.TestCase):
         self.assertEqual(cmp.store_currency("Shop", "https://shop.cz/kava"), "CZK")
         self.assertEqual(cmp.store_currency("Shop", "https://shop.com"), "EUR")
         self.assertEqual(cmp.store_currency("Shop", "https://shop.fr"), "EUR")
+        # Precivista (24.12.2026): Canada and Chile by domain, Colombia only by tag (".co" is global)
+        self.assertEqual(cmp.store_currency("Shop", "https://shop.ca"), "CAD")
+        self.assertEqual(cmp.store_currency("Tienda", "https://tienda.cl"), "CLP")
+        self.assertEqual(cmp.store_currency("Tienda (CO)", "https://tienda.com"), "COP")
+        self.assertEqual(cmp.store_currency("Shop", "https://shop.co"), "EUR")
 
     def test_pln_converted(self):
         items = {"1": {"title": "A", "offers": {"PL": (43.0, "PLN"), "DE": (12.0, "EUR")}}}
