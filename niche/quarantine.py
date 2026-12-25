@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Quarantine for one niche's day of price history (Eduard's gate checklist, «Все пять», 23.12.2026).
 
-Runs inside niche/run.sh right after the day's export, only for pilot niches ("pilot": true in the
-registry -> PILOT=1) until the archive control is clean, then for all (rule 21.12.2026).
+Runs inside niche/run.sh right after the day's export: pilot niches 24-25.12.2026, all niches (Europe and
+the Americas run) since 25.12.2026; a niche with "quarantine": false in its registry is left out.
 
 Rows that must not go into the valid history are MOVED, never deleted, from
     history/<niche>/<day>.csv.gz      (valid slice, read by everything downstream)
@@ -14,7 +14,13 @@ Reasons (checked in this order, a row gets the first that fits):
   collapse  the shop has fewer than half of its rows of the previous history day (at least 20 then):
             a broken read, not an assortment change, so the whole shop's day is held back
   jump      the price moved by 40% or more against the previous history day (same shop, page, title,
-            variant and pack weight; a key listed twice with different prices yesterday is not compared)
+            variant and pack weight; a key listed twice with different prices yesterday is not compared).
+            Since 25.12.2026 (two pilot nights: most jumps were real price changes) a jump row STAYS in the
+            history and a copy is listed in the quarantine file as "jump_flag"; --jumps move restores the pilot.
+
+Since 25.12.2026 for all niches (Eduard «Делай, как считаешь нужным»). Stale rows are written only as a
+count per shop and snapshot time to quarantine/<niche>/<day>-stale.csv: they are the shop's old snapshot,
+already in the history of its own day, so storing them again every day would only grow the repository.
 
 Nothing else changes: same columns, same order of the remaining rows. Prints counts only (the caller
 writes the output to the private log). Standard library only.
@@ -84,8 +90,9 @@ def previous_prices(path):
     return prices, per_shop
 
 
-def split(header, rows, day, prev_prices, prev_shops, jump=0.4, collapse=0.5):
-    """-> (valid rows, [(reason, row)]). Pure function, used by the tests."""
+def split(header, rows, day, prev_prices, prev_shops, jump=0.4, collapse=0.5, flag_jumps=False):
+    """-> (valid rows, [(reason, row)]). Pure function, used by the tests.
+    flag_jumps: a jump row is reported in the held list but also stays in the valid rows."""
     cols = {c: i for i, c in enumerate(header)}
     out, held = [], []
     fresh_shop = Counter(row[cols["store_url"]] for row in rows
@@ -106,7 +113,10 @@ def split(header, rows, day, prev_prices, prev_shops, jump=0.4, collapse=0.5):
         else:
             old = prev_prices.get(_key(row, cols))
             reason = "jump" if old and abs(p / old - 1) >= jump else ""
-        (held.append((reason, row)) if reason else out.append(row))
+        if reason:
+            held.append((reason, row))
+        if not reason or (reason == "jump" and flag_jumps):
+            out.append(row)
     return out, held
 
 
@@ -126,6 +136,9 @@ def main(argv=None):
     ap.add_argument("day")
     ap.add_argument("--jump", type=float, default=0.4)
     ap.add_argument("--collapse", type=float, default=0.5)
+    ap.add_argument("--jumps", choices=("flag", "move"), default="flag",
+                    help="flag (default, 25.12.2026): jump rows stay in the history, a copy is listed as jump_flag; "
+                         "move: as in the pilot 24-25.12")
     a = ap.parse_args(argv)
     path = os.path.join(a.history, f"{a.day}.csv.gz")
     if not os.path.isfile(path):
@@ -137,15 +150,33 @@ def main(argv=None):
         print("quarantine: unexpected columns - left as is")
         return 0
     prev_prices, prev_shops = previous_prices(previous_day_file(a.history, a.day))
-    valid, held = split(header, rows, a.day, prev_prices, prev_shops, a.jump, a.collapse)
-    counts = Counter(r for r, _ in held)
-    if held:
+    valid, held = split(header, rows, a.day, prev_prices, prev_shops, a.jump, a.collapse,
+                        flag_jumps=a.jumps == "flag")
+    cols = {c: i for i, c in enumerate(header)}
+    moved, listed, stale = [], [], Counter()
+    for reason, row in held:
+        if reason == "jump" and a.jumps == "flag":
+            listed.append(["jump_flag"] + row)        # pilot 24-25.12: most ±40% jumps were real price changes
+        elif reason == "stale":
+            # the shop's old snapshot repeated by the export: those rows are already in the history of
+            # their own day, so only a count per shop and snapshot time is kept (no daily duplicates in git)
+            stale[(row[cols["store_url"]], row[cols["taken_at"]])] += 1
+        else:
+            moved.append([reason] + row)
+    if moved or listed or stale:
         os.makedirs(a.quarantine, exist_ok=True)
-        qpath = os.path.join(a.quarantine, f"{a.day}.csv.gz")
-        write(qpath, ["reason"] + header, [[r] + row for r, row in held])   # quarantine first: nothing can be lost
-        write(path, header, valid)
+        if moved or listed:          # quarantine first: nothing can be lost if the run stops in between
+            write(os.path.join(a.quarantine, f"{a.day}.csv.gz"), ["reason"] + header, moved + listed)
+        if stale:
+            with open(os.path.join(a.quarantine, f"{a.day}-stale.csv"), "w", encoding="utf-8", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["store_url", "taken_at", "rows"])
+                w.writerows([s, t, n] for (s, t), n in sorted(stale.items()))
+        if moved or stale:
+            write(path, header, valid)
+    counts = Counter(r for r, _ in held)
     total = len(rows)
-    print(f"quarantine: {len(held)} of {total} rows held back"
+    print(f"quarantine: {len(moved) + sum(stale.values())} of {total} rows held back, {len(listed)} flagged"
           + (" (" + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) + ")" if held else ""))
     return 0
 

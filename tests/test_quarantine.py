@@ -41,14 +41,29 @@ def test_reasons(tmp_path):
              + [row("s3", "x", 7, "2026-12-16")]                  # old snapshot repeated: stale
              + [row("s2", "a", 10)])
     write(h / "2026-12-23.csv.gz", today)
-    assert q.main([str(h), str(qd), "2026-12-23"]) == 0
+    assert q.main([str(h), str(qd), "2026-12-23", "--jumps", "move"]) == 0     # the pilot mode
     held = read(qd / "2026-12-23.csv.gz")
     assert held[0][0] == "reason" and held[0][1:] == H
     reasons = sorted(r[0] for r in held[1:])
-    assert reasons == ["jump", "jump", "stale", "zero", "zero"]
+    assert reasons == ["jump", "jump", "zero", "zero"]
+    stale = list(csv.reader(open(qd / "2026-12-23-stale.csv")))
+    assert stale == [["store_url", "taken_at", "rows"], ["s3", "2026-12-16T03:00:00+00:00", "1"]]
     valid = read(h / "2026-12-23.csv.gz")
-    assert valid[0] == H and len(valid) - 1 == len(today) - 5      # moved, not lost
-    assert len(held) - 1 + len(valid) - 1 == len(today)
+    assert valid[0] == H and len(valid) - 1 == len(today) - 5      # stale counted, others moved
+
+
+def test_default_flags_jumps_and_keeps_them(tmp_path):
+    h, qd = tmp_path / "h", tmp_path / "q"
+    h.mkdir()
+    write(h / "2026-12-22.csv.gz", [row("s1", f"p{i}", 10, "2026-12-22") for i in range(30)])
+    today = [row("s1", f"p{i}", 10) for i in range(28)] + [row("s1", "p28", 15), row("s1", "p29", 0)]
+    write(h / "2026-12-23.csv.gz", today)
+    q.main([str(h), str(qd), "2026-12-23"])
+    held = read(qd / "2026-12-23.csv.gz")
+    assert sorted(r[0] for r in held[1:]) == ["jump_flag", "zero"]
+    valid = read(h / "2026-12-23.csv.gz")
+    assert len(valid) - 1 == 29 and any(r[6] == "p28" for r in valid[1:])   # the jump stays in the history
+    assert not (qd / "2026-12-23-stale.csv").exists()
 
 
 def test_collapse_holds_whole_shop(tmp_path):

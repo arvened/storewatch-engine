@@ -71,6 +71,14 @@ def test_metrics_line(tmp_path):
                            {"x": (90.0, 900)}, D)
     assert (v, h) == (9, 1)
     assert "| x | 9 | 1 (10.0%) | цена 0 1 | 100000 запр., 10000 с | s.de 1 |" in lines
+    # stale count file and flagged jumps (since 25.12.2026)
+    (tmp_path / "q" / "x" / f"{D}-stale.csv").write_text("store_url,taken_at,rows\nhttps://old.de,2026-12-20T03:00:00+00:00,5\n")
+    with gzip.open(tmp_path / "q" / "x" / f"{D}.csv.gz", "wt", newline="") as f:
+        csv.writer(f).writerows([["reason", "store_url", "price"], ["zero", "https://s.de", "0"],
+                                 ["jump_flag", "https://s.de", "9"]])
+    lines, v, h = gm.build({"niches": [{"id": "x"}]}, str(tmp_path / "h"), str(tmp_path / "q"), {}, D)
+    assert h == 6 and any("старые 5, цена 0 1; скачков помечено 1" in l for l in lines)
+    assert any(l.startswith("Всего: 1 ниш") for l in lines)
 
 
 def _ref():

@@ -141,6 +141,8 @@ jobs:
             echo "RUN_LIMIT_MIN=$(( M > 40 ? M - 25 : 15 ))"
             [ "$(get .gtin)" = "true" ] && echo "GTIN_COMPARE=1"
             [ "$(get .pilot)" = "true" ] && echo "PILOT=1"
+            # quarantine for every niche since 25.12.2026; "quarantine": false in the registry leaves a niche out
+            [ "$(echo "$E" | jq -r '.quarantine == false')" = "true" ] && echo "QUARANTINE_OFF=1"
             O=$(get .outlier); case "$O" in ''|*[!0-9.]*) ;; *) echo "OUTLIER_X=$O";; esac
           } >> "$GITHUB_ENV"
           # store files are paths inside the data repo, e.g. us/stores/cosmetics-ca.txt
@@ -249,6 +251,12 @@ jobs:
             --saved "data/$SUB/status/saved.csv" --history "data/$SUB/history" --out "data/$SUB/status/latest.md" \
             ${R2_ACCESS_KEY_ID:+--expect-r2} --only "$ONLY" --list-file "$RUNNER_TEMP/gap_niches.txt" \
             --gate-file "data/$SUB/status/gate/$(date -u +%F).json"
+      - name: Quarantine metrics (gate checklist; counts per niche, private)
+        if: github.event.inputs.mode != 'check'
+        continue-on-error: true
+        run: |
+          python niche/gate_metrics.py --registry "data/$SUB/niches.json" --history "data/$SUB/history" \
+            --quarantine "data/$SUB/quarantine" --usage "data/$SUB/usage.csv" --out "data/$SUB/status/latest.md"
       - name: Automatic retry, once a day, of the niches that were not saved
         id: retry
         if: steps.archive.outputs.gaps != '0' && steps.archive.outputs.gaps != '' && github.event.inputs.retry != '1' && github.event.inputs.only == '' && github.event.inputs.mode != 'check'
