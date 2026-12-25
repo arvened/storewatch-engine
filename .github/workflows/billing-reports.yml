@@ -1,11 +1,13 @@
 name: Billing (weekly brand reports)
-# Every Monday: the weekly report for each paying client's brands, by email (billing/billing.py reports).
+# Every day after the collection: weekly reports that are due (from Monday, once a week per brand) and price-drop
+# alerts for the plans that have them, by email (billing/billing.py daily). Started by the Cloudflare clock at 10:15
+# and 13:15 UTC: many niches are saved only by 09:30 UTC, an earlier report would carry yesterday's prices.
 # Manual run with "test_brand" = one test report to BILLING_TEST_TO, no client needed.
 # Same secrets and variables as billing.yml. Shop names are in the email and the private repo only, never in this log.
 
 on:
   schedule:
-    - cron: "41 5 * * 1"        # Monday 07:41 Kyiv, after the nightly collection
+    - cron: "52 11 * * *"       # backup for the clock; nothing is ever sent twice
   workflow_dispatch:
     inputs:
       test_brand:
@@ -49,6 +51,13 @@ jobs:
           f=data/billing/clients-test.json; [ "$BILLING_LIVE" = "yes" ] && f=data/billing/clients.json
           n=$(python3 -c "import json,os,sys;p=sys.argv[1];print(sum(c.get('status')=='active' for c in json.load(open(p))) if os.path.exists(p) else 0)" "$f")
           if [ "$n" -gt 0 ] || [ -n "$TEST_BRAND" ]; then echo "go=true" >> "$GITHUB_OUTPUT"; else echo "reports: no active clients"; fi
+      - name: Which databases
+        if: steps.who.outputs.go == 'true'
+        env:
+          DATA_DIR: data
+          BILLING_LIVE: ${{ vars.BILLING_LIVE }}
+          BILLING_REPORT_TEST: ${{ inputs.test_brand }}
+        run: python3 engine/billing/billing.py needs /tmp/needs.txt
       - name: Get databases
         if: steps.who.outputs.go == 'true'
         working-directory: data
@@ -56,10 +65,12 @@ jobs:
           set -e
           mkdir -p /tmp/db
           for n in $(git ls-remote --heads origin | grep 'refs/heads/db-' | sed 's#.*refs/heads/db-##' | grep -vE '^(eu-adult|clients|green|pl-toys|coffee)'); do
+            grep -qxF -e "$n" /tmp/needs.txt || continue
             git fetch -q --depth 1 origin "db-$n:refs/remotes/origin/db-$n"
             files=$(git ls-tree --name-only "origin/db-$n" | grep '^storewatch.db.gz' | sort)
             [ -n "$files" ] || continue
             for f in $files; do git show "origin/db-$n:$f"; done | gunzip > "/tmp/db/$n.db"
+            git update-ref -d "refs/remotes/origin/db-$n"
           done
           echo "databases: $(ls /tmp/db | wc -l)"
       - name: ECB rates
@@ -71,17 +82,19 @@ jobs:
           r = {c: float(v) for c, v in re.findall(r"currency='(\w+)' rate='([\d.]+)'", x)}
           print("RATES=" + json.dumps({k: r[k] for k in ("PLN", "CZK", "SEK", "DKK", "HUF", "RON") if k in r}))
           PY
-      - name: Reports
+      - name: Reports and price-drop alerts
         if: steps.who.outputs.go == 'true'
         env:
           DATA_DIR: data
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           BILLING_LIVE: ${{ vars.BILLING_LIVE }}
-          BILLING_TEST_TO: ${{ vars.BILLING_TEST_TO }}
+          BILLING_TEST_TO: ${{ secrets.BILLING_TEST_TO || vars.BILLING_TEST_TO }}   # as a secret it is hidden in the public log
           BILLING_FROM: ${{ vars.BILLING_FROM }}
           BILLING_REPLY_TO: ${{ vars.BILLING_REPLY_TO }}
           BILLING_REPORT_TEST: ${{ inputs.test_brand }}
-        run: python3 engine/billing/billing.py reports /tmp/db
+        run: |
+          if [ -n "$BILLING_REPORT_TEST" ]; then python3 engine/billing/billing.py reports /tmp/db
+          else python3 engine/billing/billing.py daily /tmp/db; fi
       - name: Save (private repo)
         if: always() && steps.who.outputs.go == 'true'
         working-directory: data

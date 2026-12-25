@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from datetime import date
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "billing"))
 import billing as bl  # noqa: E402
@@ -121,6 +122,227 @@ class Billing(unittest.TestCase):
         s, _ = bl.invoice_pdf.seller()
         self.assertIn("Correspondent", bl.bank_block("US", s))
         self.assertNotIn("Correspondent", bl.bank_block("DE", s))
+
+
+    # --- one client's trouble never harms the others (24.12.2026) ---
+    def refuse(self, bad):
+        real = bl.send
+
+        def send(to, *a, **k):
+            if to == bad:
+                raise RuntimeError("Brevo HTTP 400")
+            return real(to, *a, **k)
+        return mock.patch.object(bl, "send", send)
+
+    def test_refused_address_does_not_lose_other_orders(self):
+        os.environ["BILLING_LIVE"] = "yes"
+        self.order("a.json", email="one@example.de")
+        self.order("b.json", email="refused@example.de")
+        self.order("c.json", email="three@example.de")
+        with self.refuse("refused@example.de"):
+            self.assertRaises(bl.Partly, bl.intake)
+        c = bl.load("clients.json", [])
+        self.assertEqual([x["status"] for x in c], ["invoiced", "ordered", "invoiced"])
+        self.assertEqual([x["invoices"][0]["no"] for x in c if x.get("invoices")], ["EPI-2027-001", "EPI-2027-002"])
+        self.assertEqual(os.listdir(os.path.join(bl.B, "inbox")), [])
+        sent = len(self.outbox())
+        bl.intake()                                     # too early for the next try: quiet, nothing sent twice
+        self.assertEqual(len(self.outbox()), sent)
+        bl.status_file()
+        self.assertIn("INVOICE NOT SENT", open(os.path.join(bl.B, "status.md")).read())
+        c[1]["next_try"] = 0
+        bl.save("clients.json", c)
+        bl.intake()
+        c = bl.load("clients.json", [])
+        self.assertEqual((c[1]["status"], c[1]["invoices"][0]["no"], "tries" in c[1]), ("invoiced", "EPI-2027-003", False))
+
+    def test_same_order_file_again_is_one_client(self):
+        self.order()
+        bl.intake()
+        self.order()
+        bl.intake()
+        self.assertEqual(len(bl.load("clients.json", [])), 1)
+        self.assertEqual(len(self.outbox()), 1)
+
+    def paid(self, plan="brand", **kw):
+        self.order(plan=plan, **kw)
+        bl.intake()
+        c = bl.load("clients.json", [])
+        c[-1].update(status="active", start="2027-01-04", paid_until="2027-02-03")
+        bl.save("clients.json", c)
+        return c[-1]
+
+    def test_welcome_is_sent_once_and_retried(self):
+        os.environ.update(BILLING_LIVE="yes", MONO_TOKEN="x")
+        self.order()
+        bl.intake()
+        it = {"id": "p1", "time": 1799056800, "amount": 19900, "_cur": "EUR", "description": "EPI-2027-001"}
+        with mock.patch.object(bl, "statements", lambda: [it]), self.refuse("buyer@example.de"):
+            self.assertRaises(bl.Partly, bl.payments)
+        self.assertEqual(bl.load("clients.json", [])[0]["status"], "active")       # the payment itself is saved
+        with mock.patch.object(bl, "statements", lambda: self.fail("no open invoices")):
+            bl.payments()
+            bl.payments()
+        self.assertEqual(sum("Payment received" in m["subject"] for m in self.outbox()), 1)
+
+    def test_a_failed_step_does_not_stop_the_next(self):
+        ran = []
+        self.assertRaises(bl.Partly, bl.steps, lambda: 1 / 0, lambda: ran.append(1))
+        self.assertEqual(ran, [1])
+
+    # --- found by the independent check of 24.12.2026 ---
+    def test_countries_written_as_words(self):
+        self.assertEqual(bl.read_countries("Germany, France"), (["DE", "FR"], []))
+        self.assertEqual(bl.read_countries("PL; Österreich and Czech Republic"), (["AT", "CZ", "PL"], []))
+        self.assertEqual(bl.read_countries("all EU countries"), ([], []))
+        self.assertEqual(bl.read_countries("Benelux"), ([], ["benelux"]))
+
+    def test_things_to_look_at_reach_the_status_file(self):
+        self.order(brands="Aaa, Bbb", countries="Benelux")
+        bl.intake()
+        bl.status_file()
+        text = open(os.path.join(bl.B, "status-test.md")).read()
+        self.assertIn("countries not understood: Benelux (report covers all)", text)
+        self.assertIn("not included: Bbb", text)
+
+    def test_double_click_is_one_invoice(self):
+        self.order("a.json")
+        self.order("b.json", received_at="2026-12-21T10:00:20Z")
+        self.order("c.json", received_at="2026-12-21T10:01:00Z", brands="Other")
+        bl.intake()
+        self.assertEqual([c["brands"] for c in bl.load("clients.json", [])], [["Ronnefeldt"], ["Other"]])
+        self.assertEqual(len(self.outbox()), 2)
+
+    def test_corrected_order_is_shown(self):
+        self.order("a.json")
+        self.order("b.json", received_at="2026-12-21T10:05:00Z", company="TEEHAUS GmbH", vat="DE999")
+        bl.intake()
+        c = bl.load("clients.json", [])
+        self.assertEqual((len(c), len(self.outbox())), (1, 1))
+        self.assertIn("another vat", c[0]["check"][0])
+
+    def test_payment_in_two_parts(self):
+        self.live_paid([(10000, "EPI-2027-001"), (9900, "EPI-2027-001")])
+        self.assertEqual(bl.load("clients.json", [])[0]["status"], "active")
+
+    def test_bank_is_asked_again_after_a_part(self):
+        self.live_paid([(10000, "EPI-2027-001")])
+        self.assertEqual(bl.load("clients.json", [])[0]["status"], "invoiced")
+        self.pay([(9900, "EPI-2027-001")], first=1)
+        self.assertEqual(bl.load("clients.json", [])[0]["status"], "active")
+
+    def test_payment_without_number_is_shown(self):
+        self.live_paid([(19900, "Teehaus GmbH, price reports")])
+        bl.status_file()
+        text = open(os.path.join(bl.B, "status.md")).read()
+        self.assertIn("PAYMENT WITHOUT AN INVOICE NUMBER: 2027-01-04, 199.00 EUR", text)
+        self.assertNotIn("price reports", text)
+
+    def pay(self, lines, first=0):
+        os.environ["MONO_TOKEN"] = "x"
+        its = [{"id": f"p{first + i}", "time": 1799056800, "amount": a, "_cur": "EUR", "description": d} for i, (a, d) in enumerate(lines)]
+        with mock.patch.object(bl, "statements", lambda: its):
+            bl.payments()
+
+    def live_paid(self, lines):
+        os.environ["BILLING_LIVE"] = "yes"
+        self.order()
+        bl.intake()
+        self.pay(lines)
+
+    def test_late_renewal_buys_a_full_month(self):
+        self.live_paid([(19900, "EPI-2027-001")])                 # paid until 10 February
+        bl.TODAY = date(2027, 2, 3)
+        bl.renew()
+        self.assertTrue(any("continue without a break" in m["textContent"] for m in self.outbox()))
+        bl.TODAY = date(2027, 3, 19)
+        bl.renew()
+        self.assertEqual(bl.load("clients.json", [])[0]["status"], "lapsed")
+        it = {"id": "late", "time": 1805450400, "amount": 19900, "_cur": "EUR", "description": "EPI-2027-002"}     # 19 March
+        with mock.patch.object(bl, "statements", lambda: [it]):
+            bl.payments()
+        bl.renew()
+        c = bl.load("clients.json", [])[0]
+        self.assertEqual((c["status"], c["paid_until"], len(c["invoices"])), ("active", "2027-04-21", 2))
+
+    def test_live_without_mail_key_is_a_failure(self):
+        os.environ["BILLING_LIVE"] = "yes"
+        for k in ("BILLING_DRY", "BREVO_API_KEY"):
+            os.environ.pop(k, None)
+        self.order()
+        self.assertRaises(bl.Partly, bl.intake)
+        self.assertEqual(bl.load("clients.json", [])[0]["status"], "ordered")
+
+    def test_unknown_brand_does_not_ask_for_everything(self):
+        os.makedirs(os.path.join(self.tmp, "pages", "brands"))
+        with open(os.path.join(self.tmp, "pages", "brands", "index.json"), "w") as f:
+            json.dump({"brands": []}, f)
+        self.paid()
+        p = os.path.join(self.tmp, "needs.txt")
+        bl.needs(p)
+        self.assertEqual(open(p).read(), "")
+
+    # --- weekly reports ---
+    def reports_env(self, build):
+        with open(os.path.join(self.tmp, "niches.json"), "w") as f:
+            json.dump({"niches": []}, f)
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+        import brand_report
+        return mock.patch.object(brand_report, "build", build)
+
+    def test_report_once_a_week_and_missed_one_is_caught_up(self):
+        self.paid("portfolio", brands="Aaa, Bbb")
+        prevs, broken = [], {"Bbb"}
+
+        def build(brand, pairs, prev, countries):
+            if brand in broken:
+                raise ValueError("broken")
+            prevs.append((brand, prev and os.path.basename(os.path.dirname(prev))))
+            return "<html>", "shop\n", {"offers": 1, "shops": 1, "products_compared": 0}
+        count = lambda: sum("weekly report" in m["subject"] for m in self.outbox())
+        with self.reports_env(build):
+            self.assertRaises(bl.Partly, bl.reports, "x")          # Monday: Bbb fails, Aaa still goes out
+            self.assertEqual(count(), 1)
+            broken.clear()
+            bl.TODAY = date(2027, 1, 5)
+            bl.reports("x")                                        # Tuesday: only the missing one
+            bl.reports("x")
+            self.assertEqual(count(), 2)
+            bl.TODAY = date(2027, 1, 11)
+            bl.reports("x")
+        self.assertEqual(count(), 4)
+        self.assertEqual(prevs[-2:], [("Aaa", "2027-01-04"), ("Bbb", "2027-01-05")])
+
+    def test_report_without_data_is_not_sent_and_is_flagged(self):
+        self.paid()
+        with self.reports_env(lambda *a: ("", "", {"offers": 0, "shops": 0, "products_compared": 0})):
+            self.assertRaises(bl.Partly, bl.reports, "x")
+        self.assertFalse(any("weekly report" in m["subject"] for m in self.outbox()))
+
+    # --- price-drop alerts ---
+    def test_alerts_by_plan_once_and_after_failed_email(self):
+        import importlib
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+        A = importlib.import_module("price_alerts")
+        with open(os.path.join(self.tmp, "niches.json"), "w") as f:
+            json.dump({"niches": []}, f)
+        self.paid("brand", name="x.json", email="small@example.de")
+        self.paid("portfolio", name="y.json")
+        price = [100.0, "2027-01-04"]
+        read = lambda *a: {"s|1": {"url": "https://s.de", "shop": "s.de", "country": "DE", "product": "Rose 100 ml",
+                                   "price": price[0], "eur": price[0], "day": price[1], "link": "https://s.de"}}
+        mails = lambda: [m for m in self.outbox() if "Price drop" in m["subject"]]
+        with mock.patch.object(A, "read", read):
+            bl.alerts("x")
+            self.assertEqual(mails(), [])
+            price[:] = [70.0, "2027-01-05"]
+            with mock.patch.object(bl, "send", side_effect=RuntimeError("mail down")):
+                self.assertRaises(bl.Partly, bl.alerts, "x")
+            bl.alerts("x")
+            bl.alerts("x")
+        self.assertEqual(len(mails()), 1)
+        self.assertIn("buyer@example.de", mails()[0]["textContent"])
+        self.assertIn("€100.00 -> €70.00 (-30%)", mails()[0]["textContent"])
 
 
 if __name__ == "__main__":
