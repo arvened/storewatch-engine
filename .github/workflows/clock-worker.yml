@@ -61,4 +61,4 @@ jobs:
           [ -n "$ACC" ] && export CLOUDFLARE_ACCOUNT_ID="$ACC"
           npx --yes wrangler@4 deploy
           printf '%s' "$DISPATCH_TOKEN" | npx --yes wrangler@4 secret put GITHUB_TOKEN
-          echo "clock deployed: 02:07 UTC collect-all, 04:47 UTC coffee"
+          echo "clock deployed: 02:07 UTC collect-all, 04:47 UTC coffee, 06:15 + 09:45 UTC collect-americas, /status"
