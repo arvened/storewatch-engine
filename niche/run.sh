@@ -62,6 +62,9 @@ STATUS=0
   # control, the R2 copy of history and the quarantine never see it.
   PROV=()
   if [ "${PILOT:-}" = "1" ]; then
+    # strict robots.txt (Eduard «Да, делать», 26.12.2026), pilot niches first: robots.txt 5xx/429 or
+    # unreachable = shop not read today (RFC 9309); Crawl-delay kept in full, over 60 s = not read today
+    export STOREWATCH_STRICT_ROBOTS=1
     mkdir -p "$DATA_DIR/provenance/$NICHE"
     PROV=(--provenance "$DATA_DIR/provenance/$NICHE/$DAY.csv.gz")
   fi

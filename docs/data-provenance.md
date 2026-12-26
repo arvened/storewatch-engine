@@ -20,8 +20,14 @@ this page adds the technical details and must not contradict it.
   requested. A page that robots.txt does not allow is not read.
 - A missing robots.txt (HTTP 4xx) means the shop has set no rules, as the robots.txt standard
   (RFC 9309) says.
+- If robots.txt answers with a server error (HTTP 5xx or 429) or cannot be reached, the shop is
+  not read that day, as RFC 9309 says; it is tried again on the next daily run.
 - Pauses: at least the pause the collector is configured with between two requests to one shop,
-  and at least the `Crawl-delay` or `Request-rate` the shop asks for, up to 10 seconds per page.
+  and the full `Crawl-delay` or `Request-rate` the shop asks for. A shop that asks for more than
+  60 seconds between pages is not read that day.
+- Status: these last two rules are switched on for the pilot niches first (from 27.12.2026) and
+  then for all niches; until then other niches treat an unavailable robots.txt as "no rules" and
+  wait at most 10 seconds between pages. The provenance record below shows the mode per day.
 - Captchas and blocks are never bypassed. A shop that blocks the bot is left out for that day.
 - Transient errors are retried a few times with growing pauses, honouring `Retry-After`.
 
@@ -36,11 +42,12 @@ the history has the shop and the exact time of its reading, so it can be matched
 | `store_url` | the shop |
 | `result` | `ok`, `partial` (only part of the catalogue read), `error`, `skipped` |
 | `method` | how prices were read: `shopify`, `woocommerce`, `structured` (page markup), `browser` (page markup after the page's scripts ran) |
-| `robots` | robots.txt that day: `found`, `absent` (4xx), `http <code>` (shop's server error), `unreadable` (network error) |
+| `robots` | robots.txt that day: `found`, `absent` (4xx), `http <code>` (5xx or 429), `unreadable` (network error) |
 | `robots_http` | HTTP status of robots.txt |
 | `robots_sha256` | SHA-256 of the robots.txt text, so the exact file of that day can be proven later |
 | `crawl_delay_asked` / `crawl_delay` | pause the shop asked for / pause the bot kept, seconds |
 | `pages_refused_by_robots` | pages that robots.txt did not allow; they were not read |
+| `not_read_reason` | why robots.txt kept the whole shop from being read that day, if it did |
 | `requests` | HTTP requests made to the shop |
 | `user_agent` | the bot name that was sent |
 

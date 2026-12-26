@@ -114,6 +114,9 @@ class CatalogFetcher:
         self._only = only
         store = normalize_store_url(store_url)
         self.last_store = store
+        why = self.client.stop_reason(store) if self.client.strict else None
+        if why:
+            raise FetchError(f"{store}: {why}")          # nothing but robots.txt was requested
         if platform and platform not in ADAPTERS:
             raise ValueError(f"unknown platform: {platform}")
         reasons: list[str] = []
