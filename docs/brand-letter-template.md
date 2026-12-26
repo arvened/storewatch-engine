@@ -32,6 +32,9 @@ Every night {INDEX_NAME} reads public prices and stock status in online shops. T
 **3. Same product, different price by country** (same barcode, in stock, 3+ shops; shelf prices incl. local VAT) (правило 26.12.2026: цены с НДС, как на полке, разрыв без НДС не показываем; один штрихкод, в наличии, 2+ страны и 3+ магазина; цены в {CURRENCY}; медиана разрыва + 2 самых больших примера. Для Precivista сравнение внутри одной валюты, иначе с пересчётом по курсу на день и пометкой)
 **4. Worth noticing this week** (1–2 facts, no advice: what changed most, not what to do)
 
+Your assistant can quickly put together a general overview. We bring a weekly snapshot you can check, from online shops in {COUNTRIES}: each product listed names its shop, prices are as read on {READ_DATES}, [the empty shelves were opened once more before this letter,] and zero prices and incomplete shop readings are kept out of the numbers. With this list you can go to your distributor.
+(Решение 26.12.2026, «Да, добавить». {COUNTRIES} — страны из карточек бренда за неделю; часть про пустые полки — только если робот их перепроверил; про карантин скачков не пишем: скачки ±40% только помечаются, а не откладываются.)
+
 The index takes this routine off your hands: you get a ready picture of the market and decide what to do with price and stock. If this weekly view is useful, just reply and I will send the next one.
 
 If this is not relevant for you, reply "no" and I will not write again.

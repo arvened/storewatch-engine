@@ -96,6 +96,11 @@ class TestBrandLetter(unittest.TestCase):
         self.assertIn("Acme Cream 1: out at shop-a.com (DE) since 23 Dec.", text)
         self.assertIn('reply "no"', text)
         self.assertIn("shelf prices incl. local VAT", text)
+        # trust line (decision 26.12.2026): countries from the data, dates, no claim about held-back jumps
+        self.assertIn("from online shops in Germany, Belgium and France:", text)
+        self.assertIn("prices are as read on 25 Dec", text)
+        self.assertNotIn("opened once more", text)                   # no recheck in this run
+        self.assertNotIn("quarantine", text)
         with open(os.path.join(out, "telegram.txt"), encoding="utf-8") as f:
             tg = f.read()
         self.assertIn("https://shop-a.com/products/acme-cream-1", tg)
