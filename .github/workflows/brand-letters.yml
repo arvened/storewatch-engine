@@ -1,0 +1,118 @@
+name: Brand letters (weekly drafts, closed)
+# Decision 26.12.2026 (Eduard: «Да, запускай»): once a week the engine fills the weekly brand letter
+# (tools/brand_letter.py, template docs/brand-letter-template.md) for every "active" brand of the private list
+# brand-letters/brands.csv, saves the drafts in the private data repo (brand-letters/weeks/<date>/) and sends
+# Eduard ONE Telegram note: per brand the subject and 2-3 "out of stock" links to check by phone.
+# Nothing is emailed from here: Eduard opens the draft and sends it himself. Brands with status "no"/"paused" are skipped.
+# Brand and shop names stay in the private repo and in the Telegram note, never in this public log.
+# Separate workflow, read-only on history/: a failure here never touches collection, the archive control or R2.
+
+on:
+  schedule:
+    - cron: "41 11 * * 4"     # Thursday 11:41 UTC (13:41 Kyiv): after the EU night run and its retry
+    - cron: "17 13 * * 4"     # backup: GitHub sometimes skips a schedule; a week already done is skipped
+  workflow_dispatch:
+    inputs:
+      day:
+        description: "Last day of the week YYYY-MM-DD (empty = newest day in history)"
+        required: false
+      telegram:
+        description: "1 = send the Telegram note, 0 = only save the drafts"
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: brand-letters
+  cancel-in-progress: false
+
+env:
+  DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+
+jobs:
+  letters:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: engine
+      - name: Get brand list and registries (private)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+          filter: blob:none
+          sparse-checkout: |
+            brand-letters/
+            niches.json
+            us/niches.json
+          sparse-checkout-cone-mode: false
+      - name: Plan
+        id: plan
+        working-directory: data
+        run: |
+          RUN=$(date -u +%F)
+          echo "RUN=$RUN" >> "$GITHUB_ENV"
+          if [ ! -s brand-letters/brands.csv ]; then echo "no brand list yet"; echo "go=0" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "${{ github.event_name }}" = "schedule" ] && [ -d "brand-letters/weeks/$RUN" ]; then
+            echo "this week is already done"; echo "go=0" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # history folders of the active brands, plus their store files (for the shop's country)
+          python3 - > "$RUNNER_TEMP/paths.txt" <<'EOF'
+          import csv, json, os
+          paths = set()
+          for r in csv.DictReader(open("brand-letters/brands.csv", encoding="utf-8")):
+              if (r.get("status") or "").strip().lower() != "active":
+                  continue
+              sub = "us/" if (r.get("market") or "").strip() == "Precivista" else ""
+              reg = {}
+              try:
+                  reg = {n["id"]: n for n in json.load(open(sub + "niches.json", encoding="utf-8"))["niches"]}
+              except (OSError, ValueError, KeyError):
+                  pass
+              for nid in (r.get("niches") or "").split():
+                  paths.add(f"{sub}history/{nid}/")
+                  if reg.get(nid, {}).get("stores"):
+                      paths.add(reg[nid]["stores"])
+          print("\n".join(sorted(paths)))
+          EOF
+          while read -r p; do echo "::add-mask::$(basename "$p")"; done < "$RUNNER_TEMP/paths.txt"
+          echo "folders: $(wc -l < "$RUNNER_TEMP/paths.txt")"
+          [ -s "$RUNNER_TEMP/paths.txt" ] || { echo "no active brand"; echo "go=0" >> "$GITHUB_OUTPUT"; exit 0; }
+          git sparse-checkout add $(cat "$RUNNER_TEMP/paths.txt")
+          echo "go=1" >> "$GITHUB_OUTPUT"
+      - name: Fill the letters
+        if: steps.plan.outputs.go == '1'
+        run: |
+          DAY="${{ inputs.day }}"
+          python3 engine/tools/brand_letter.py data "data/brand-letters/weeks/$RUN" ${DAY:+--day "$DAY"}
+      - name: Save (private data repo)
+        if: steps.plan.outputs.go == '1'
+        working-directory: data
+        run: |
+          git config user.name "eupriceindex-bot"
+          git config user.email "eupriceindex-bot@users.noreply.github.com"
+          git add "brand-letters/weeks/$RUN"
+          git diff --cached --quiet && exit 0
+          git commit -q -m "brand letters $RUN (closed drafts)"
+          for i in 1 2 3 4 5; do git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0; sleep 15; done
+          exit 1
+      - name: Tell Eduard (Telegram)
+        if: steps.plan.outputs.go == '1' && inputs.telegram != '0'
+        continue-on-error: true
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ] || { echo "Telegram secrets not set"; exit 0; }
+          cd engine
+          python3 -c "
+          import sys
+          from storewatch.notify import send_telegram
+          t = open('../data/brand-letters/weeks/$RUN/telegram.txt', encoding='utf-8').read()
+          ok = send_telegram(sys.argv[1], sys.argv[2], t)
+          print('telegram sent' if ok else 'telegram failed'); sys.exit(0 if ok else 1)
+          " "$TELEGRAM_BOT_TOKEN" "$TELEGRAM_CHAT_ID"
