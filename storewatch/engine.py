@@ -17,6 +17,15 @@ from .report import StoreReport
 from .storage import Storage, now_iso
 
 
+def _provenance(fetcher) -> dict | None:
+    """robots.txt facts for the store just read (data provenance, 26.12.2026). Never raises."""
+    try:
+        f = getattr(fetcher, "provenance", None)
+        return f() if callable(f) else None
+    except Exception:
+        return None
+
+
 def _fetch_one(fetcher, url: str, known: str | None, memory: dict | None,
                only: list[str] | None = None) -> dict:
     req0 = getattr(fetcher, "requests", 0)
@@ -28,10 +37,13 @@ def _fetch_one(fetcher, url: str, known: str | None, memory: dict | None,
     try:
         platform, variants = fetcher.fetch(url, known, **kw)
     except (FetchError, ValueError) as e:
-        return {"error": str(e), "requests": getattr(fetcher, "requests", 0) - req0}
+        return {"error": str(e), "requests": getattr(fetcher, "requests", 0) - req0,
+                "provenance": _provenance(fetcher)}
     except Exception as e:                      # one broken shop must never stop the whole niche
-        return {"error": f"unexpected error: {e!r}"[:300], "requests": getattr(fetcher, "requests", 0) - req0}
+        return {"error": f"unexpected error: {e!r}"[:300], "requests": getattr(fetcher, "requests", 0) - req0,
+                "provenance": _provenance(fetcher)}
     return {
+        "provenance": _provenance(fetcher),
         "platform": platform, "variants": variants,
         "learned": getattr(fetcher, "learned", None),
         "partial": bool(getattr(fetcher, "truncated", False)),
@@ -89,7 +101,8 @@ def run_cycle(storage: Storage, fetcher: CatalogFetcher,
         if "error" in res:
             storage.save_error(url, res["error"])
             reports.append(StoreReport(url, name, now_iso(), {}, None, error=res["error"],
-                                       platform=known or "", requests=res["requests"]))
+                                       platform=known or "", requests=res["requests"],
+                                       provenance=res.get("provenance")))
             continue
         platform = res["platform"]
         if platform != known:
@@ -105,5 +118,6 @@ def run_cycle(storage: Storage, fetcher: CatalogFetcher,
             full = not (snaps[0]["partial"] or snaps[1]["partial"])
             diff = diff_snapshots(url, before, after, cfg, assortment=full)
         reports.append(StoreReport(url, name, snaps[0]["taken_at"], catalog_summary(after), diff,
-                                   platform=platform, partial=res["partial"], requests=res["requests"]))
+                                   platform=platform, partial=res["partial"], requests=res["requests"],
+                                   provenance=res.get("provenance")))
     return reports

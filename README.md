@@ -16,6 +16,11 @@ This repository holds **code only** — no store lists, no prices, no reports.
   repository (`<owner>/storewatch-data`, via the `DATA_TOKEN` secret). The public log shows only
   `stores=N exit=X`; every store host is also masked.
 
+## Data provenance
+Where the data comes from, what the bot respects and what is recorded per shop and day:
+[`docs/data-provenance.md`](docs/data-provenance.md). Pilot niches write
+`provenance/<niche>/<day>.csv.gz` to the private data repo (outside `history/`).
+
 ## Tests
 ```
 python -m unittest discover -s tests

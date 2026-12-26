@@ -35,6 +35,7 @@ class StoreReport:
     platform: str = ""
     partial: bool = False          # only part of the catalogue was read
     requests: int = 0              # HTTP requests spent on this store
+    provenance: dict | None = None  # robots.txt state when read (data provenance); not in JSON/Markdown
 
 
 def _money(x: float | None) -> str:

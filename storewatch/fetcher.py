@@ -113,6 +113,7 @@ class CatalogFetcher:
         self._memory = memory
         self._only = only
         store = normalize_store_url(store_url)
+        self.last_store = store
         if platform and platform not in ADAPTERS:
             raise ValueError(f"unknown platform: {platform}")
         reasons: list[str] = []
@@ -136,6 +137,11 @@ class CatalogFetcher:
                     # Real platform found but failing (e.g. 403) — don't mask it.
                     raise FetchError(f"{store}: {e}") from e
         raise FetchError(f"{store}: каталог не найден ни одним способом ({'; '.join(reasons)})")
+
+    def provenance(self) -> dict | None:
+        """How the last store was read (robots.txt state, refused pages); None before any fetch."""
+        store = getattr(self, "last_store", None)
+        return self.client.provenance(store) if store else None
 
     def fetch_catalog(self, store_url: str) -> list[Variant]:
         return self.fetch(store_url)[1]

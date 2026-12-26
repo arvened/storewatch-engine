@@ -11,6 +11,7 @@ The transport (``http_get``) is injectable so tests run without network.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import time
 import urllib.error
 import http.client
@@ -100,6 +101,9 @@ class HttpClient:
         self.requests = 0                        # HTTP requests made (for usage control)
         self._host_delay: dict[str, float] = {}  # Crawl-delay from robots.txt, per host
         self._last: dict[str, float] = {}
+        # data provenance (26.12.2026): what robots.txt said for each store, and how many pages it refused
+        self.robots_info: dict[str, dict] = {}
+        self.robots_refused: dict[str, int] = {}
         self.stop_at: float = 0.0                # unix time; past it every request fails (per-store time cap)
 
     def _headers(self, accept: str) -> dict[str, str]:
@@ -147,9 +151,16 @@ class HttpClient:
     def _robots_for(self, store: str) -> urllib.robotparser.RobotFileParser | None:
         if store not in self._robots:
             rp = None
+            info: dict[str, object] = {"robots": "unreadable", "robots_http": "", "robots_sha256": "",
+                                       "crawl_delay_asked": "", "crawl_delay": ""}
             try:
                 resp = self.get(store + "/robots.txt", accept="text/plain")
+                info["robots_http"] = resp.status
+                # 4xx = no robots.txt (no rules); 5xx = the shop's server failed (kept as is, see docs)
+                info["robots"] = ("found" if resp.status == 200 else
+                                  "absent" if 400 <= resp.status < 500 else f"http {resp.status}")
                 if resp.status == 200:
+                    info["robots_sha256"] = hashlib.sha256(resp.body.encode("utf-8", "replace")).hexdigest()
                     rp = urllib.robotparser.RobotFileParser()
                     rp.parse(resp.body.splitlines())
                     wanted = 0.0
@@ -165,16 +176,29 @@ class HttpClient:
                     if wanted > 0:
                         host = store.split("/")[2]
                         self._host_delay[host] = min(wanted, self.MAX_CRAWL_DELAY)
+                        info["crawl_delay_asked"] = wanted
+                        info["crawl_delay"] = self._host_delay[host]
             except FetchError:
                 rp = None
             self._robots[store] = rp
+            self.robots_info[store] = info
         return self._robots[store]
 
     def allowed(self, store: str, path_or_url: str) -> bool:
         """robots.txt check. Missing or unreadable robots.txt means allowed."""
         rp = self._robots_for(store)
         url = path_or_url if "://" in path_or_url else store + path_or_url
-        return True if rp is None else rp.can_fetch(USER_AGENT, url)
+        ok = True if rp is None else rp.can_fetch(USER_AGENT, url)
+        if not ok:
+            self.robots_refused[store] = self.robots_refused.get(store, 0) + 1
+        return ok
+
+    def provenance(self, store: str) -> dict:
+        """What this client knows about how `store` was read: robots.txt state and refused pages."""
+        info = dict(self.robots_info.get(store) or {"robots": "not read", "robots_http": "", "robots_sha256": "",
+                                                    "crawl_delay_asked": "", "crawl_delay": ""})
+        info["pages_refused_by_robots"] = self.robots_refused.get(store, 0)
+        return info
 
     def sitemaps(self, store: str) -> list[str]:
         rp = self._robots_for(store)
