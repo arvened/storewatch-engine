@@ -202,7 +202,7 @@ def brand_week(data, brand, niches, market, day):
     stores, read = load(data, brand, niches, sub, day)
     cc = countries(data, niches, sub)
     out = {"brand": brand, "market": market, "day": day.isoformat(), "files_read": len(read), "sources": 0, "listings": 0,
-           "price": None, "promo": None, "oos": [], "oos_apart": [], "restocked": [], "removed": [], "added": [],
+           "price": None, "promo": None, "countries": Counter(), "read": [], "oos": [], "oos_apart": [], "restocked": [], "removed": [], "added": [],
            "gaps": None, "left_out": {"few_days": [], "stale": [], "never_out": [], "no_oos_flag": [], "bad_titles": []},
            "by_host": {}}
     seen = set()
@@ -231,6 +231,8 @@ def brand_week(data, brand, niches, market, day):
         # 1. average price: same listing ~7 days before (6-8 days back, nearest to 7)
         back = [d for d in days if 6 <= (last - d).days <= 8]
         cty = country(url, cc, s["niche"])
+        out["countries"][cty] += len(now)
+        out["read"].append(last.isoformat())
         if back:
             old = s["brand"][min(back, key=lambda d: abs((last - d).days - 7))]
             ms = []
@@ -408,7 +410,8 @@ def letter(w):
         L.append("- No products removed or added this week.")
     g = w["gaps"]
     if g:
-        L += ["", "**3. Same product, different price by country** (same barcode, in stock, 3+ shops; shelf prices incl. local VAT)",
+        L += ["", "**3. Same product, different price by country** (same barcode, in stock, 3+ shops; shelf prices incl. local VAT, "
+                  f"{read_label(w)})",
               f"{g['products']} {w['brand']} products are sold in 2+ euro countries; median gap {g['median_pct']}%."]
         for x in g["top"]:
             L.append(f"- {x['product']}: {x['low']['shop']} ({x['low']['country']}) {money(x['low']['price'], cur)} vs "
@@ -416,6 +419,7 @@ def letter(w):
     facts = notice(w)
     if facts:
         L += ["", f"**{4 if g else 3}. Worth noticing this week**"] + [f"- {f}" for f in facts]
+    L += ["", trust(w)]
     L += ["", "The index takes this routine off your hands: you get a ready picture of the market and decide what to do with "
               "price and stock. If this weekly view is useful, just reply and I will send the next one.", "",
           'If this is not relevant for you, reply "no" and I will not write again.', "", "Best regards,", "Eduard",
@@ -423,6 +427,49 @@ def letter(w):
           "Data: public shelf data only (prices, stock status, listings as shown to any visitor). We do not use your sales, "
           f"costs or any internal data. How we collect: https://{site}/bot/"]
     return subj, "\n".join(L)
+
+
+COUNTRY = {"DE": "Germany", "FR": "France", "IT": "Italy", "ES": "Spain", "NL": "the Netherlands", "BE": "Belgium",
+           "AT": "Austria", "PT": "Portugal", "IE": "Ireland", "FI": "Finland", "GR": "Greece", "LT": "Lithuania",
+           "LV": "Latvia", "EE": "Estonia", "SK": "Slovakia", "SI": "Slovenia", "LU": "Luxembourg", "HR": "Croatia",
+           "PL": "Poland", "CZ": "Czechia", "SE": "Sweden", "DK": "Denmark", "RO": "Romania", "HU": "Hungary",
+           "BG": "Bulgaria", "MT": "Malta", "CY": "Cyprus", "GB": "the UK", "US": "the USA", "CA": "Canada",
+           "MX": "Mexico", "BR": "Brazil", "CL": "Chile", "CO": "Colombia"}
+
+
+def countries_label(w, top=5):
+    """'Germany, France and Denmark' / 'Germany, ... and 4 more countries' - countries with listings this week."""
+    cs = [COUNTRY.get(c, c) for c, _ in sorted(w.get("countries", {}).items(), key=lambda t: (-t[1], t[0])) if c != "?"]
+    if not cs:
+        return ""
+    if len(cs) <= top:
+        return cs[0] if len(cs) == 1 else ", ".join(cs[:-1]) + " and " + cs[-1]
+    return ", ".join(cs[:top]) + f" and {len(cs) - top} more countries"
+
+
+def read_label(w):
+    ds = sorted(set(w.get("read") or [w["day"]]))
+    a, b = date.fromisoformat(ds[0]), date.fromisoformat(ds[-1])
+    return f"read on {day_label(b)}" if a == b else f"read between {day_label(a)} and {day_label(b)}"
+
+
+def trust(w):
+    """Decision 26.12.2026 (Eduard: «Да, добавить»), every part checked against what the engine does:
+    the countries come from this brand's listings; each line names the shop and the dates are given; the empty-shelf
+    clause appears only when the robot really opened them again (tools/shelf_check.py); zero prices and partly read
+    shop days are left out by this script. Price jumps are only flagged in the history, not held back, so no word on them."""
+    where = countries_label(w)
+    sc = w.get("shelf_check") or {}
+    parts = ["each product listed names its shop", f"prices are as {read_label(w)}"]
+    if sc.get("checked"):
+        if sc["checked"] >= sc.get("after", 0):
+            parts.append("the empty shelves were opened once more before this letter")
+        else:
+            parts.append(f"{sc['checked']} of the empty shelves were opened once more before this letter")
+    parts.append("zero prices and incomplete shop readings are kept out of the numbers")
+    body = ", ".join(parts[:-1]) + ", and " + parts[-1]
+    return ("Your assistant can quickly put together a general overview. We bring a weekly snapshot you can check"
+            + (f", from online shops in {where}" if where else "") + f": {body}. With this list you can go to your distributor.")
 
 
 def group(oos):
