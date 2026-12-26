@@ -21,6 +21,12 @@ Where the data comes from, what the bot respects and what is recorded per shop a
 [`docs/data-provenance.md`](docs/data-provenance.md). Pilot niches write
 `provenance/<niche>/<day>.csv.gz` to the private data repo (outside `history/`).
 
+## Weekly brand letters (closed drafts)
+`.github/workflows/brand-letters.yml` (Thursday 11:41 UTC): `tools/brand_letter.py` fills
+`docs/brand-letter-template.md` for every `active` brand of the private list `brand-letters/brands.csv`, saves the
+drafts to the private data repo (`brand-letters/weeks/<date>/`) and sends one Telegram note (subject + 2–3
+"out of stock" links per brand). Nothing is emailed; brands with status `no` or `paused` are skipped.
+
 ## Tests
 ```
 python -m unittest discover -s tests
