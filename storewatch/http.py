@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import os
 import time
 import urllib.error
 import http.client
@@ -104,12 +105,18 @@ class HttpClient:
         # data provenance (26.12.2026): what robots.txt said for each store, and how many pages it refused
         self.robots_info: dict[str, dict] = {}
         self.robots_refused: dict[str, int] = {}
+        # strict robots.txt (Eduard «Да, делать», 26.12.2026; pilot niches first): a robots.txt that
+        # answers 5xx/429 or cannot be reached means "read nothing today" (RFC 9309 2.3.1.4), and a
+        # Crawl-delay is kept in full; a shop asking more than SKIP_CRAWL_DELAY is not read today.
+        self.strict = os.environ.get("STOREWATCH_STRICT_ROBOTS", "") == "1"
+        self.robots_stop: dict[str, str] = {}    # store -> why it must not be read today (strict mode)
         self.stop_at: float = 0.0                # unix time; past it every request fails (per-store time cap)
 
     def _headers(self, accept: str) -> dict[str, str]:
         return {"User-Agent": USER_AGENT, "Accept": accept}
 
-    MAX_CRAWL_DELAY = 10.0      # a site asking for more is read at this pace, never faster than asked below it
+    MAX_CRAWL_DELAY = 10.0      # old mode only: a site asking for more is read at this pace
+    SKIP_CRAWL_DELAY = 60.0     # strict mode: a site asking for more than this is left out for the day
 
     def _throttle(self, url: str) -> None:
         host = url.split("/")[2] if "://" in url else url
@@ -156,9 +163,12 @@ class HttpClient:
             try:
                 resp = self.get(store + "/robots.txt", accept="text/plain")
                 info["robots_http"] = resp.status
-                # 4xx = no robots.txt (no rules); 5xx = the shop's server failed (kept as is, see docs)
+                # 4xx (except 429) = no robots.txt, no rules; 5xx/429 = the shop's server failed
                 info["robots"] = ("found" if resp.status == 200 else
-                                  "absent" if 400 <= resp.status < 500 else f"http {resp.status}")
+                                  "absent" if 400 <= resp.status < 500 and resp.status != 429
+                                  else f"http {resp.status}")
+                if self.strict and (resp.status >= 500 or resp.status == 429):
+                    self.robots_stop[store] = f"robots.txt answered HTTP {resp.status}: shop not read today (RFC 9309)"
                 if resp.status == 200:
                     info["robots_sha256"] = hashlib.sha256(resp.body.encode("utf-8", "replace")).hexdigest()
                     rp = urllib.robotparser.RobotFileParser()
@@ -175,20 +185,29 @@ class HttpClient:
                         pass
                     if wanted > 0:
                         host = store.split("/")[2]
-                        self._host_delay[host] = min(wanted, self.MAX_CRAWL_DELAY)
+                        self._host_delay[host] = wanted if self.strict else min(wanted, self.MAX_CRAWL_DELAY)
                         info["crawl_delay_asked"] = wanted
                         info["crawl_delay"] = self._host_delay[host]
+                        if self.strict and wanted > self.SKIP_CRAWL_DELAY:
+                            self.robots_stop[store] = (f"robots.txt asks {wanted:g} s between pages (over "
+                                                       f"{self.SKIP_CRAWL_DELAY:g} s): shop not read today")
             except FetchError:
                 rp = None
+                if self.strict:
+                    self.robots_stop[store] = "robots.txt could not be reached: shop not read today (RFC 9309)"
             self._robots[store] = rp
             self.robots_info[store] = info
         return self._robots[store]
 
     def allowed(self, store: str, path_or_url: str) -> bool:
-        """robots.txt check. Missing or unreadable robots.txt means allowed."""
+        """robots.txt check. Missing robots.txt (4xx) means allowed. A 5xx/429 or unreachable
+        robots.txt means allowed in the old mode and nothing allowed in strict mode."""
         rp = self._robots_for(store)
         url = path_or_url if "://" in path_or_url else store + path_or_url
-        ok = True if rp is None else rp.can_fetch(USER_AGENT, url)
+        if store in self.robots_stop:
+            ok = False
+        else:
+            ok = True if rp is None else rp.can_fetch(USER_AGENT, url)
         if not ok:
             self.robots_refused[store] = self.robots_refused.get(store, 0) + 1
         return ok
@@ -198,10 +217,18 @@ class HttpClient:
         info = dict(self.robots_info.get(store) or {"robots": "not read", "robots_http": "", "robots_sha256": "",
                                                     "crawl_delay_asked": "", "crawl_delay": ""})
         info["pages_refused_by_robots"] = self.robots_refused.get(store, 0)
+        info["not_read_reason"] = self.robots_stop.get(store, "")
         return info
+
+    def stop_reason(self, store: str) -> str | None:
+        """Strict mode: why robots.txt says this store must not be read today (None = may be read)."""
+        self._robots_for(store)
+        return self.robots_stop.get(store)
 
     def sitemaps(self, store: str) -> list[str]:
         rp = self._robots_for(store)
+        if store in self.robots_stop:
+            return []
         # some shops write "Sitemap: /sitemap.xml" (relative) - resolve against the store
         return [urllib.parse.urljoin(store.rstrip("/") + "/", u.strip())
                 for u in (rp.site_maps() or [])] if rp is not None else []

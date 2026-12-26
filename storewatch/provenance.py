@@ -8,7 +8,8 @@ come from and was the shop OK with being read?":
 * how: the reading method (shopify, woocommerce, structured, browser);
 * robots.txt: found / absent / unreadable, its HTTP status, a SHA-256 of its text (so the exact
   file of that day can be matched later without storing it), the Crawl-delay the shop asked for
-  and the pause we kept (capped at HttpClient.MAX_CRAWL_DELAY);
+  and the pause we kept (in full in strict mode, else capped at HttpClient.MAX_CRAWL_DELAY);
+* why robots.txt kept the shop from being read that day (strict mode), if it did;
 * how many pages robots.txt refused (those pages were not read);
 * the User-Agent we sent and how many HTTP requests we made.
 
@@ -29,7 +30,7 @@ from .report import StoreReport
 COLUMNS = [
     "taken_at", "store_url", "result", "method",
     "robots", "robots_http", "robots_sha256", "crawl_delay_asked", "crawl_delay", "pages_refused_by_robots",
-    "requests", "user_agent",
+    "not_read_reason", "requests", "user_agent",
 ]
 
 
@@ -55,6 +56,7 @@ def rows(reports: list[StoreReport]) -> list[dict]:
             "crawl_delay_asked": p.get("crawl_delay_asked", ""),
             "crawl_delay": p.get("crawl_delay", ""),
             "pages_refused_by_robots": p.get("pages_refused_by_robots", 0 if not skipped else ""),
+            "not_read_reason": p.get("not_read_reason", ""),
             "requests": r.requests,
             "user_agent": USER_AGENT,
         })
