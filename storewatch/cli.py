@@ -193,6 +193,8 @@ def main(argv: list[str] | None = None, fetcher: CatalogFetcher | None = None) -
     run.add_argument("--keep", type=int, help="keep only the newest N snapshots per store")
     run.add_argument("--market", help="only this market's stores")
     run.add_argument("--usage", help="append time and request counts to this CSV")
+    run.add_argument("--provenance", help="write one row per store: robots.txt state and reading method "
+                                          "(CSV, gzip if it ends in .gz)")
     run.add_argument("--workers", type=int, default=int(os.environ.get("STOREWATCH_WORKERS", "4")),
                      help="stores read in parallel (each site still gets its own polite delay)")
     run.add_argument("--only-fast", action="store_true",
@@ -370,6 +372,14 @@ def main(argv: list[str] | None = None, fetcher: CatalogFetcher | None = None) -
                 from .usage import record
                 record(args.usage, args.market or "", time.monotonic() - t0,
                        sum(r.requests for r in reports), len(reports))
+            if args.provenance:
+                # never lets the day's prices fail: a problem here is only reported
+                try:
+                    from .provenance import write as write_provenance
+                    n = write_provenance(args.provenance, reports)
+                    print(f"provenance: {n} stores written", file=sys.stderr)
+                except Exception as e:
+                    print(f"provenance not written: {e!r}"[:300], file=sys.stderr)
             md = to_markdown(reports)
             print(md)
             if args.md:

@@ -57,9 +57,17 @@ STATUS=0
   python -m storewatch sync "$STORES" --market "$NICHE"
   # RUN_LIMIT_MIN: stores not started within this time are skipped (everything read is saved)
   if [ -n "${RUN_LIMIT_MIN:-}" ]; then export STOREWATCH_DEADLINE=$(( $(date +%s) + RUN_LIMIT_MIN * 60 )); fi
+  # Data provenance (Eduard «Готовь PR», 26.12.2026): one row per store - robots.txt state, its hash,
+  # reading method, refused pages. Pilot niches first (PILOT=1), kept OUTSIDE history/ so the archive
+  # control, the R2 copy of history and the quarantine never see it.
+  PROV=()
+  if [ "${PILOT:-}" = "1" ]; then
+    mkdir -p "$DATA_DIR/provenance/$NICHE"
+    PROV=(--provenance "$DATA_DIR/provenance/$NICHE/$DAY.csv.gz")
+  fi
   python -m storewatch run --market "$NICHE" --keep 30 \
     --md "$DATA_DIR/reports/$NICHE/$DAY.md" --json "$DATA_DIR/reports/$NICHE/latest.json" \
-    --usage "$DATA_DIR/usage.csv"
+    --usage "$DATA_DIR/usage.csv" "${PROV[@]}"
   code=$?
   echo "run exit code: $code"
   # Prices first (fix 20.12.2026): the day's history and database are saved BEFORE barcode reading,
