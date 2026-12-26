@@ -234,7 +234,8 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           T=$(bash niche/r2.sh total) || T=""
-          A=$(bash niche/r2.sh size "$SUB/") || A=""
+          # r2.sh size lists one level only; sum the whole prefix (26.12.2026: the line showed 0 GB)
+          A=$(bash niche/r2.sh ls "$SUB/" | awk '{s+=$3} END{print s+0}') || A=""
           if [ -n "$T" ]; then L="R2: used $(awk "BEGIN{printf \"%.2f\", $T/1e9}") GB of 10, Americas $(awk "BEGIN{printf \"%.3f\", ${A:-0}/1e9}") GB"; else L="R2: not reachable"; fi
           printf '\n## Storage\n- %s\n' "$L" >> "data/$SUB/status/latest.md"; echo "$L"
       - name: Archive control - every niche saved today? (main law 20.12.2026)
