@@ -86,9 +86,14 @@ jobs:
           echo "go=1" >> "$GITHUB_OUTPUT"
       - name: Fill the letters
         if: steps.plan.outputs.go == '1'
+        env:
+          SHELF_CHECK_BRANDS: ${{ vars.SHELF_CHECK_BRANDS }}
         run: |
           DAY="${{ inputs.day }}"
-          python3 engine/tools/brand_letter.py data "data/brand-letters/weeks/$RUN" ${DAY:+--day "$DAY"}
+          # 26.12.2026 (Eduard: «Да, всё три»): empty shelves are opened once more before the draft is saved
+          # (tools/shelf_check.py); pilot brands first (rule 21.12.2026), variable SHELF_CHECK_BRANDS widens it.
+          python3 engine/tools/brand_letter.py data "data/brand-letters/weeks/$RUN" ${DAY:+--day "$DAY"} \
+            --recheck "${SHELF_CHECK_BRANDS:-COSRX,TRIXIE}"
       - name: Save (private data repo)
         if: steps.plan.outputs.go == '1'
         working-directory: data

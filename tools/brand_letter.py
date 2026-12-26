@@ -203,7 +203,8 @@ def brand_week(data, brand, niches, market, day):
     cc = countries(data, niches, sub)
     out = {"brand": brand, "market": market, "day": day.isoformat(), "files_read": len(read), "sources": 0, "listings": 0,
            "price": None, "promo": None, "oos": [], "oos_apart": [], "restocked": [], "removed": [], "added": [],
-           "gaps": None, "left_out": {"few_days": [], "stale": [], "never_out": [], "no_oos_flag": [], "bad_titles": []}}
+           "gaps": None, "left_out": {"few_days": [], "stale": [], "never_out": [], "no_oos_flag": [], "bad_titles": []},
+           "by_host": {}}
     seen = set()
     moves, promo_n, promo_d, now_n = {}, 0, [], 0
     latest = []                                             # (country, source, host, rec) on the last full day
@@ -226,6 +227,7 @@ def brand_week(data, brand, niches, market, day):
         seen.add(src)
         now = s["brand"][last]
         out["listings"] += len(now)
+        out["by_host"][h] = out["by_host"].get(h, 0) + len(now)
         # 1. average price: same listing ~7 days before (6-8 days back, nearest to 7)
         back = [d for d in days if 6 <= (last - d).days <= 8]
         cty = country(url, cc, s["niche"])
@@ -460,9 +462,18 @@ def notes_ru(w, subj):
     lo = w["left_out"]
     L = [f"# ЧЕРНОВИК письма {w['brand']} — {w['day']} ({idx})",
          "ВНУТРЕННИЙ ФАЙЛ. Не отправлено. Отправляет только Эдуард. Названия магазинов — только в закрытом письме бренду.",
-         "Решение 26.12.2026: «пустые полки» — бесплатный тизер в первом письме, с ручной проверкой 2–3 ссылок перед "
-         "отправкой; если проверка покажет, что данные часто врут, раздел временно выключаем.", "",
-         "## Проверить перед отправкой (с телефона)"]
+         "Решение 26.12.2026: «пустые полки» — бесплатный тизер в первом письме; если данные часто врут, раздел "
+         "временно выключаем. С 26.12.2026 («Да, всё три») робот сам перепроверяет карточки перед письмом.", ""]
+    sc = w.get("shelf_check")
+    if sc:
+        L.append("## Автопроверка пустых полок (робот открыл карточки ещё раз)")
+        L.append(f"- Было {sc['before']}, в письме {sc['after']}. Проверено {sc['checked']}: подтверждено {sc['confirmed']}, "
+                 f"снова в наличии {sc['in_stock']}, сомнительно {sc['suspect']} (блок, проверка «вы не робот», нет товара); "
+                 f"не проверено {sc['skipped']}.")
+        for an in sc["anomalies"]:
+            L.append(f"- ⚠️ {an}")
+        L.append("")
+    L.append("## Выборочно проверить перед отправкой (с телефона)")
     for x in pick_links(w):
         L.append(f"- {x['product']} — {x['host']} ({x['country']}), пусто с {x['since']}: {x['link']}")
     if not w["oos"]:
@@ -526,6 +537,7 @@ def main(argv=None):
     ap.add_argument("--day")
     ap.add_argument("--brands", default="brand-letters/brands.csv")
     ap.add_argument("--only", default="")
+    ap.add_argument("--recheck", default="", help="brands whose empty shelves are opened again (comma list, * = all)")
     a = ap.parse_args(argv)
     path = a.brands if os.path.isabs(a.brands) else os.path.join(a.data, a.brands)
     if not os.path.exists(path):
@@ -540,20 +552,30 @@ def main(argv=None):
     summary, tg = [], []
     for b in brands:
         w = brand_week(a.data, b["brand"], b["niches"].split(), b.get("market") or "EU Price Index", day)
+        rc = {norm(x) for x in a.recheck.split(",") if x.strip()}
+        if w["oos"] and ("*" in a.recheck or norm(b["brand"]) in rc):
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import shelf_check
+            shelf_check.apply(w, w["by_host"])
         subj, body = letter(w)
         with open(os.path.join(a.out, slug(b["brand"]) + ".md"), "w", encoding="utf-8") as f:
             f.write(notes_ru(w, subj) + body + "\n")
         summary.append({"brand": b["brand"], "subject": subj, "sources": w["sources"], "listings": w["listings"],
                         "empty_shelves": len(w["oos"]), "price": w["price"], "promo": w["promo"],
                         "removed": len(w["removed"]), "added": len(w["added"]),
-                        "gaps": w["gaps"]["products"] if w["gaps"] else 0, "files_read": w["files_read"]})
+                        "gaps": w["gaps"]["products"] if w["gaps"] else 0, "files_read": w["files_read"],
+                        "shelf_check": w.get("shelf_check")})
         lines = [f"{b['brand']}: {subj.split('Subject: ')[-1]}"]
+        sc = w.get("shelf_check")
+        if sc:
+            lines.append(f"  Автопроверка: в письме {sc['after']} из {sc['before']}, убрано {sc['before'] - sc['after']}.")
+            lines += [f"  ⚠️ {an}" for an in sc["anomalies"]]
         lines += [f"  {i}. {x['host']}: {x['link']}" for i, x in enumerate(pick_links(w), 1)] or ["  пустых полок нет"]
         tg.append("\n".join(lines))
     with open(os.path.join(a.out, "summary.json"), "w", encoding="utf-8") as f:
         json.dump({"day": day.isoformat() if day else None, "brands": summary}, f, ensure_ascii=False, indent=1)
     head = (f"Письма брендам за неделю до {day.isoformat()} готовы (черновики, не отправлены). "
-            "Проверьте ссылки «нет в наличии»; отправляете вы.") if day else "Письма брендам: нет данных."
+            "Пустые полки у брендов с автопроверкой робот перепроверил сам; ниже 2–3 ссылки для выборочной проверки. Отправляете вы.") if day else "Письма брендам: нет данных."
     with open(os.path.join(a.out, "telegram.txt"), "w", encoding="utf-8") as f:
         f.write((head + "\n\n" + "\n\n".join(tg))[:4000])
     print(json.dumps({"day": day.isoformat() if day else None, "brands": len(summary),
