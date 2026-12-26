@@ -95,6 +95,7 @@ class TestBrandLetter(unittest.TestCase):
         self.assertIn("Subject: ACME in EU online shops, week of 19–25 Dec: 1 empty shelves, average price +2.5%", text)
         self.assertIn("Acme Cream 1: out at shop-a.com (DE) since 23 Dec.", text)
         self.assertIn('reply "no"', text)
+        self.assertIn("shelf prices incl. local VAT", text)
         with open(os.path.join(out, "telegram.txt"), encoding="utf-8") as f:
             tg = f.read()
         self.assertIn("https://shop-a.com/products/acme-cream-1", tg)

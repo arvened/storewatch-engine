@@ -29,7 +29,7 @@ Every night {INDEX_NAME} reads public prices and stock status in online shops. T
 
 **1. Empty shelves** (up to 5 lines: product — shop (country) — since)
 **2. Range changes** (removed / added)
-**3. Same product, different price by country** (правило: один штрихкод, в наличии, 2+ страны и 3+ магазина; цены в {CURRENCY}; медиана разрыва + 2 самых больших примера. Для Precivista сравнение внутри одной валюты, иначе с пересчётом по курсу на день и пометкой)
+**3. Same product, different price by country** (same barcode, in stock, 3+ shops; shelf prices incl. local VAT) (правило 26.12.2026: цены с НДС, как на полке, разрыв без НДС не показываем; один штрихкод, в наличии, 2+ страны и 3+ магазина; цены в {CURRENCY}; медиана разрыва + 2 самых больших примера. Для Precivista сравнение внутри одной валюты, иначе с пересчётом по курсу на день и пометкой)
 **4. Worth noticing this week** (1–2 facts, no advice: what changed most, not what to do)
 
 The index takes this routine off your hands: you get a ready picture of the market and decide what to do with price and stock. If this weekly view is useful, just reply and I will send the next one.

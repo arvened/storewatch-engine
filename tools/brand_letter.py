@@ -408,7 +408,7 @@ def letter(w):
         L.append("- No products removed or added this week.")
     g = w["gaps"]
     if g:
-        L += ["", "**3. Same product, different price by country** (same barcode, in stock, 3+ shops)",
+        L += ["", "**3. Same product, different price by country** (same barcode, in stock, 3+ shops; shelf prices incl. local VAT)",
               f"{g['products']} {w['brand']} products are sold in 2+ euro countries; median gap {g['median_pct']}%."]
         for x in g["top"]:
             L.append(f"- {x['product']}: {x['low']['shop']} ({x['low']['country']}) {money(x['low']['price'], cur)} vs "
