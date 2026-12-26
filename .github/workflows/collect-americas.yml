@@ -10,6 +10,8 @@ name: Collect Americas (Precivista)
 # night longer or break its archive control (main law 20.12.2026). This run has its own archive control,
 # its own automatic retry and its own summary (us/status/latest.md); a gap fails the run, as in EU.
 # New countries are switched on one per night ("on": true in us/niches.json), only after a clean night.
+# 26.12.2026 (Eduard: «Да, всё три»): with us/waves.json "auto": true the run itself switches on the next
+# wave after a clean night (tools/americas_waves.py); one pull request per wave is no longer needed.
 on:
   schedule:
     - cron: "17 6 * * *"     # 06:17 UTC = night in the Americas, after the EU run has started
@@ -271,6 +273,21 @@ jobs:
             && echo "$D,$NICHES" >> "$R" \
             && echo "started=1" >> "$GITHUB_OUTPUT" \
             && printf -- '- Автоповтор запущен для: %s. Сообщение Эдуарду — только если и повтор не поможет.\n' "$NICHES" >> "data/$SUB/status/latest.md"
+      - name: Next wave of countries, by itself after a clean night (decision 26.12.2026)
+        # Inert until the private data repo has us/waves.json with "auto": true (Eduard merges it).
+        # Switches on at most one wave a day, only with 0 archive gaps and no retry today; never switches off.
+        if: github.event.inputs.mode != 'check'
+        continue-on-error: true
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GAPS: ${{ steps.archive.outputs.gaps }}
+          RETRY: ${{ github.event.inputs.retry }}
+          ONLY_IN: ${{ github.event.inputs.only }}
+        run: |
+          KIND=night; [ "$RETRY" = "1" ] && KIND=retry; [ -n "$ONLY_IN" ] && KIND=only
+          python tools/americas_waves.py --data data --sub "$SUB" --gaps "$GAPS" --run-kind "$KIND" \
+            --today "$(date -u +%F)" --summary "data/$SUB/status/latest.md" --telegram
       - name: Keep a dated copy
         run: cp "data/$SUB/status/latest.md" "data/$SUB/status/$(date -u +%F).md"
       - name: Save summary
