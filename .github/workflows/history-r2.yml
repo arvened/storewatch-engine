@@ -85,7 +85,7 @@ jobs:
           git add status/history-r2.md "status/history-r2-$(date -u +%F).md" status/history-r2-manifest.json
           git diff --cached --quiet && exit 0
           git commit -q -m "History in R2: check $(date -u +%FT%H:%MZ)"
-          for i in $(seq 1 10); do git push -q origin HEAD && break; sleep $((RANDOM % 15 + 3)); git pull -q --rebase || { git rebase --abort 2>/dev/null; git pull -q --no-rebase --no-edit -X ours; }; done
+          for i in $(seq 1 10); do git push -q origin HEAD && break; sleep $((RANDOM % 15 + 3)); git pull -q --rebase || { git rebase --abort 2>/dev/null || true; git pull -q --no-rebase --no-edit -X ours || true; }; done
 
       - name: Fail loudly on a mismatch
         run: |

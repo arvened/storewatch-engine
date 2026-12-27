@@ -72,7 +72,9 @@ git add -A
 if ! git diff --cached --quiet; then
   git commit -q -m "Niche data $(date -u +%FT%H:%MZ)"
   # several niches save in parallel: retry with a random pause (usage.csv merges by union)
-  for i in $(seq 1 12); do git push -q origin HEAD && break; sleep $((RANDOM % 15 + 3)); git pull -q --rebase || { git rebase --abort 2>/dev/null; git pull -q --no-rebase --no-edit -X ours || true; }; done
+  # 27.12.2026: a fetch that broke off (network) left no rebase to abort; under set -e that abort ended
+  # the save before history and usage were pushed (cosmetics-fr). Every step of the retry may fail now.
+  for i in $(seq 1 12); do git push -q origin HEAD && break; sleep $((RANDOM % 15 + 3)); git pull -q --rebase || { git rebase --abort 2>/dev/null || true; git pull -q --no-rebase --no-edit -X ours || true; }; done
   git push -q origin HEAD || { echo "report push failed (database saved)"; exit 1; }
 fi
 cd ..
