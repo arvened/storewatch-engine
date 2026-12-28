@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from contextlib import redirect_stderr, redirect_stdout
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -40,6 +41,9 @@ class TestProvenance(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Storage(os.path.join(self.tmp.name, "t.db"))
+        env = mock.patch.dict(os.environ, {"STOREWATCH_ROBOTS_RETRY_WAIT": "0"})   # no real 2-min pause
+        env.start()
+        self.addCleanup(env.stop)
 
     def tearDown(self):
         self.db.close()

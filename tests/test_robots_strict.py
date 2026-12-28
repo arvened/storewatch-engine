@@ -10,7 +10,12 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from fake_shop import FakeShop, product  # noqa: E402
 
+import tempfile  # noqa: E402
+
+from storewatch import provenance  # noqa: E402
+from storewatch.engine import run_cycle  # noqa: E402
 from storewatch.fetcher import CatalogFetcher, FetchError, HttpResponse  # noqa: E402
+from storewatch.storage import Storage  # noqa: E402
 
 STRICT = {"STOREWATCH_STRICT_ROBOTS": "1"}
 
@@ -97,6 +102,70 @@ class TestStrictRobots(unittest.TestCase):
             f = make(FakeShop(catalog(), robots="User-agent: *\nCrawl-delay: 120\n"))
             f.fetch("shop.test")
         self.assertEqual(f.provenance()["crawl_delay"], 10.0)
+
+
+
+class TestRobotsRetry(unittest.TestCase):
+    """28.12.2026: a robots.txt that did not answer is tried once more at the end of the run."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = Storage(os.path.join(self.tmp.name, "t.db"))
+
+    def tearDown(self):
+        self.db.close()
+        self.tmp.cleanup()
+
+    def _run(self, robots_fail_times, env=None):
+        self.db.add_store("https://flaky.test", "flaky")
+        self.db.add_store("https://fine.test", "fine")
+        shop, fine = FakeShop(catalog()), FakeShop(catalog())
+        state = {"robots_calls": 0}
+
+        def router(url, headers, timeout):
+            if url.startswith("https://fine.test"):
+                return fine(url, headers, timeout)
+            if url.endswith("/robots.txt"):
+                state["robots_calls"] += 1
+                if state["robots_calls"] <= robots_fail_times:
+                    return HttpResponse(503, "busy")
+            return shop(url, headers, timeout)
+
+        e = {"STOREWATCH_STRICT_ROBOTS": "1", "STOREWATCH_ROBOTS_RETRY_WAIT": "0"}
+        e.update(env or {})
+        with mock.patch.dict(os.environ, e):
+            reports = run_cycle(self.db, CatalogFetcher(http_get=router, sleep=lambda s: None, delay=0),
+                                workers=2)
+        return {r["store_url"]: r for r in provenance.rows(reports)}, state
+
+    def test_second_try_reads_the_shop(self):
+        rows, state = self._run(robots_fail_times=4)       # first try: robots.txt 503 with 3 retries
+        r = rows["https://flaky.test"]
+        self.assertEqual((r["result"], r["robots"], r["robots_retry"], r["not_read_reason"]),
+                         ("ok", "found", "ok", ""))
+        self.assertEqual(rows["https://fine.test"]["robots_retry"], "")
+        self.assertEqual(len(self.db.last_ok_snapshots("https://flaky.test", 5)), 1)
+
+    def test_still_failing_is_recorded(self):
+        rows, _ = self._run(robots_fail_times=99)
+        r = rows["https://flaky.test"]
+        self.assertEqual((r["result"], r["robots_retry"]), ("error", "failed"))
+        self.assertIn("not read today", r["not_read_reason"])
+
+    def test_no_retry_after_deadline(self):
+        import time
+        rows, state = self._run(robots_fail_times=99, env={"STOREWATCH_ROBOTS_RETRY_WAIT": "3600",
+                                                           "STOREWATCH_DEADLINE": str(time.time() + 600)})
+        self.assertEqual(rows["https://flaky.test"]["robots_retry"], "no time")
+        self.assertEqual(state["robots_calls"], 4)          # only the first try's attempts
+
+    def test_slow_crawl_delay_is_not_retried(self):
+        self.db.add_store("https://slow.test", "slow")
+        shop = FakeShop(catalog(), robots="User-agent: *\nCrawl-delay: 120\n")
+        with mock.patch.dict(os.environ, {"STOREWATCH_STRICT_ROBOTS": "1", "STOREWATCH_ROBOTS_RETRY_WAIT": "0"}):
+            reports = run_cycle(self.db, CatalogFetcher(http_get=shop, sleep=lambda s: None, delay=0))
+        self.assertEqual(provenance.rows(reports)[0]["robots_retry"], "")
+        self.assertEqual(sum(u.endswith("/robots.txt") for u in shop.calls), 1)
 
 
 if __name__ == "__main__":

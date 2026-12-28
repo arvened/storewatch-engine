@@ -111,6 +111,7 @@ class HttpClient:
         # on for every niche since 28.12.2026 (Eduard «После ночи 28.12»); STOREWATCH_STRICT_ROBOTS=0 = old mode
         self.strict = os.environ.get("STOREWATCH_STRICT_ROBOTS", "1") != "0"
         self.robots_stop: dict[str, str] = {}    # store -> why it must not be read today (strict mode)
+        self.robots_unavailable: set[str] = set()  # stopped because robots.txt failed (worth a 2nd try)
         self.stop_at: float = 0.0                # unix time; past it every request fails (per-store time cap)
 
     def _headers(self, accept: str) -> dict[str, str]:
@@ -170,6 +171,7 @@ class HttpClient:
                                   else f"http {resp.status}")
                 if self.strict and (resp.status >= 500 or resp.status == 429):
                     self.robots_stop[store] = f"robots.txt answered HTTP {resp.status}: shop not read today (RFC 9309)"
+                    self.robots_unavailable.add(store)
                 if resp.status == 200:
                     info["robots_sha256"] = hashlib.sha256(resp.body.encode("utf-8", "replace")).hexdigest()
                     rp = urllib.robotparser.RobotFileParser()
@@ -196,6 +198,7 @@ class HttpClient:
                 rp = None
                 if self.strict:
                     self.robots_stop[store] = "robots.txt could not be reached: shop not read today (RFC 9309)"
+                    self.robots_unavailable.add(store)
             self._robots[store] = rp
             self.robots_info[store] = info
         return self._robots[store]
@@ -219,6 +222,7 @@ class HttpClient:
                                                     "crawl_delay_asked": "", "crawl_delay": ""})
         info["pages_refused_by_robots"] = self.robots_refused.get(store, 0)
         info["not_read_reason"] = self.robots_stop.get(store, "")
+        info["robots_unavailable"] = store in self.robots_unavailable   # engine retries these once
         return info
 
     def stop_reason(self, store: str) -> str | None:
