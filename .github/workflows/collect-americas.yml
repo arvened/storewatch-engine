@@ -260,6 +260,15 @@ jobs:
         run: |
           python niche/gate_metrics.py --registry "data/$SUB/niches.json" --history "data/$SUB/history" \
             --quarantine "data/$SUB/quarantine" --usage "data/$SUB/usage.csv" --out "data/$SUB/status/latest.md"
+      - name: Shops - noticeably fewer than usual? (Eduard 28.12.2026; informs only, never blocks)
+        if: github.event.inputs.mode != 'check'
+        continue-on-error: true
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python niche/shops_check.py --registry "data/$SUB/niches.json" --reports "data/$SUB/reports" \
+            --out "data/$SUB/status/latest.md" --sent "data/$SUB/status/shops_sent.csv" --only "$ONLY" --telegram
       - name: Automatic retry, once a day, of the niches that were not saved
         id: retry
         if: steps.archive.outputs.gaps != '0' && steps.archive.outputs.gaps != '' && github.event.inputs.retry != '1' && github.event.inputs.only == '' && github.event.inputs.mode != 'check'
