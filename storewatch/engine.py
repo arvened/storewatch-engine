@@ -51,6 +51,43 @@ def _fetch_one(fetcher, url: str, known: str | None, memory: dict | None,
     }
 
 
+def _retry_robots(jobs, results, work, fetcher, deadline: float, workers: int) -> None:
+    """Second try, at the end of the run, for shops whose robots.txt did not answer (Eduard «Да,
+    добавить», 28.12.2026). RFC 9309 lets a crawler check robots.txt again later; only a fresh,
+    successful robots.txt lets the shop be read. Each shop gets one more try, with a fresh client
+    (no cached robots.txt), at least STOREWATCH_ROBOTS_RETRY_WAIT seconds (default 120) after its
+    first try, and never after the run's deadline. Results are replaced in place."""
+    if not hasattr(fetcher, "clone"):
+        return
+    idx = [i for i, r in enumerate(results)
+           if "error" in r and (r.get("provenance") or {}).get("robots_unavailable")]
+    if not idx:
+        return
+    wait = float(os.environ.get("STOREWATCH_ROBOTS_RETRY_WAIT", "120"))
+    pause = max(0.0, max(results[i]["ended"] for i in idx) + wait - time.time())
+    if deadline and time.time() + pause > deadline:
+        for i in idx:
+            results[i]["provenance"]["robots_retry"] = "no time"
+        return
+    if pause:
+        time.sleep(pause)
+    todo = [jobs[i] for i in idx]
+    if workers > 1 and len(todo) > 1:
+        with ThreadPoolExecutor(max_workers=min(workers, len(todo))) as pool:
+            again = list(pool.map(lambda j: work(j, fresh=True), todo))
+    else:
+        again = [work(j, fresh=True) for j in todo]
+    for i, new in zip(idx, again):
+        if new.get("skipped"):
+            results[i]["provenance"]["robots_retry"] = "no time"
+            continue
+        new["requests"] = new.get("requests", 0) + results[i].get("requests", 0)
+        prov = dict(new.get("provenance") or {})
+        prov["robots_retry"] = "failed" if prov.get("robots_unavailable") else "ok"   # robots.txt answered?
+        new["provenance"] = prov
+        results[i] = new
+
+
 def run_cycle(storage: Storage, fetcher: CatalogFetcher,
               cfg: DiffConfig | None = None, market: str | None = None,
               skip_platforms: tuple[str, ...] = (), workers: int = 1) -> list[StoreReport]:
@@ -68,13 +105,13 @@ def run_cycle(storage: Storage, fetcher: CatalogFetcher,
     # skipped, so the run still saves what it has instead of being killed from outside.
     deadline = float(os.environ.get("STOREWATCH_DEADLINE") or 0)
 
-    def work(job):
+    def work(job, fresh: bool = False):
         st, memory = job
         if st["platform"] in skip_platforms:
             return {"skipped": True}
         if deadline and time.time() > deadline:
             return {"skipped": True, "reason": "пропущен: лимит времени запуска"}
-        f = fetcher.clone() if parallel else fetcher
+        f = fetcher.clone() if (parallel or fresh) else fetcher
         # one shop may take at most STOREWATCH_STORE_MAX_MIN minutes (default 45) and never runs
         # past the run deadline + 15 min, so a single slow shop cannot get the whole run killed
         cap = time.time() + 60 * float(os.environ.get("STOREWATCH_STORE_MAX_MIN") or 45)
@@ -83,13 +120,17 @@ def run_cycle(storage: Storage, fetcher: CatalogFetcher,
         if hasattr(f, "client"):
             f.client.stop_at = cap
         only = [w for w in (st["url_filter"] or "").split(",") if w] if "url_filter" in st.keys() else []
-        return _fetch_one(f, st["url"], st["platform"], memory, only or None)
+        res = _fetch_one(f, st["url"], st["platform"], memory, only or None)
+        res["ended"] = time.time()
+        return res
 
     if parallel:
         with ThreadPoolExecutor(max_workers=min(workers, len(jobs))) as pool:
             results = list(pool.map(work, jobs))
     else:
         results = [work(j) for j in jobs]
+
+    _retry_robots(jobs, results, work, fetcher, deadline, workers)
 
     reports: list[StoreReport] = []
     for (st, _), res in zip(jobs, results):

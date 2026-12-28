@@ -21,7 +21,9 @@ this page adds the technical details and must not contradict it.
 - A missing robots.txt (HTTP 4xx) means the shop has set no rules, as the robots.txt standard
   (RFC 9309) says.
 - If robots.txt answers with a server error (HTTP 5xx or 429) or cannot be reached, the shop is
-  not read that day, as RFC 9309 says; it is tried again on the next daily run.
+  not read, as RFC 9309 says. At the end of the same run robots.txt is asked once more (at least
+  two minutes later); only if it then answers normally is the shop read. Otherwise it is tried
+  again on the next daily run.
 - Pauses: at least the pause the collector is configured with between two requests to one shop,
   and the full `Crawl-delay` or `Request-rate` the shop asks for. A shop that asks for more than
   60 seconds between pages is not read that day.
@@ -48,6 +50,7 @@ the history has the shop and the exact time of its reading, so it can be matched
 | `crawl_delay_asked` / `crawl_delay` | pause the shop asked for / pause the bot kept, seconds |
 | `pages_refused_by_robots` | pages that robots.txt did not allow; they were not read |
 | `not_read_reason` | why robots.txt kept the whole shop from being read that day, if it did |
+| `robots_retry` | second robots.txt try at the end of the run: `ok`, `failed`, `no time` (empty when not needed) |
 | `requests` | HTTP requests made to the shop |
 | `user_agent` | the bot name that was sent |
 
