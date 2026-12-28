@@ -99,7 +99,7 @@ class TestProvenance(unittest.TestCase):
     def test_long_crawl_delay_is_recorded_as_asked(self):
         reports = self._run({"slow.test": FakeShop(catalog(), robots="User-agent: *\nCrawl-delay: 30\n")})
         row = provenance.rows(reports)[0]
-        self.assertEqual((row["crawl_delay_asked"], row["crawl_delay"]), (30.0, 10.0))
+        self.assertEqual((row["crawl_delay_asked"], row["crawl_delay"]), (30.0, 30.0))   # strict: kept in full
 
     def test_skipped_store(self):
         r = StoreReport("https://s.test", "s", "2026-12-26T02:00:00+00:00", {}, None,
