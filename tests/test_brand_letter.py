@@ -101,6 +101,9 @@ class TestBrandLetter(unittest.TestCase):
         self.assertIn("prices are as read on 25 Dec", text)
         self.assertNotIn("opened once more", text)                   # no recheck in this run
         self.assertNotIn("quarantine", text)
+        self.assertIn("**What makes us different**", text)
+        self.assertIn("the first report is free", text)
+        self.assertNotIn("daily", text.split("---")[-1].lower())
         with open(os.path.join(out, "telegram.txt"), encoding="utf-8") as f:
             tg = f.read()
         self.assertIn("https://shop-a.com/products/acme-cream-1", tg)

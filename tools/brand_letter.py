@@ -420,6 +420,15 @@ def letter(w):
     if facts:
         L += ["", f"**{4 if g else 3}. Worth noticing this week**"] + [f"- {f}" for f in facts]
     L += ["", trust(w)]
+    if w["market"] == "EU Price Index":
+        # Decision 28.12.2026 (Eduard: «Да, передай»): checked against eupriceindex.com/brands/ - first report free,
+        # within 2 working days, plans per month with the price on the site. Precivista has no site yet: left out.
+        L += ["", "**What makes us different**",
+              "- Nothing to set up. Just send your brand name. We match your products by barcode, including in shops you "
+              "may not know about.",
+              "- A ready picture, not a tool. Every week you get a report on where and at what price your brand is sold in "
+              "our EU countries.",
+              "- Open terms. The price is on our website, billing is monthly, and the first report is free."]
     L += ["", "The index takes this routine off your hands: you get a ready picture of the market and decide what to do with "
               "price and stock. If this weekly view is useful, just reply and I will send the next one.", "",
           'If this is not relevant for you, reply "no" and I will not write again.', "", "Best regards,", "Eduard",
