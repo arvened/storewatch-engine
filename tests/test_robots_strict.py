@@ -59,9 +59,15 @@ class TestStrictRobots(unittest.TestCase):
                 self.assertTrue(f.provenance()["not_read_reason"])
 
     def test_old_mode_unchanged(self):
-        with mock.patch.dict(os.environ, {"STOREWATCH_STRICT_ROBOTS": ""}):
+        with mock.patch.dict(os.environ, {"STOREWATCH_STRICT_ROBOTS": "0"}):
             platform, vs = make(robots_answers(503)).fetch("shop.test")
         self.assertEqual((platform, len(vs)), ("shopify", 1))
+
+    def test_strict_is_the_default(self):
+        env = {k: v for k, v in os.environ.items() if k != "STOREWATCH_STRICT_ROBOTS"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            with self.assertRaises(FetchError):
+                make(robots_answers(503)).fetch("shop.test")
 
     def test_404_robots_still_allowed(self):
         with mock.patch.dict(os.environ, STRICT):
@@ -87,7 +93,7 @@ class TestStrictRobots(unittest.TestCase):
         self.assertIn("120", f.provenance()["not_read_reason"])
 
     def test_old_mode_cap_stays(self):
-        with mock.patch.dict(os.environ, {"STOREWATCH_STRICT_ROBOTS": ""}):
+        with mock.patch.dict(os.environ, {"STOREWATCH_STRICT_ROBOTS": "0"}):
             f = make(FakeShop(catalog(), robots="User-agent: *\nCrawl-delay: 120\n"))
             f.fetch("shop.test")
         self.assertEqual(f.provenance()["crawl_delay"], 10.0)

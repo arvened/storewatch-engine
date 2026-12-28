@@ -25,15 +25,15 @@ this page adds the technical details and must not contradict it.
 - Pauses: at least the pause the collector is configured with between two requests to one shop,
   and the full `Crawl-delay` or `Request-rate` the shop asks for. A shop that asks for more than
   60 seconds between pages is not read that day.
-- Status: these last two rules are switched on for the pilot niches first (from 27.12.2026) and
-  then for all niches; until then other niches treat an unavailable robots.txt as "no rules" and
-  wait at most 10 seconds between pages. The provenance record below shows the mode per day.
+- Status: these last two rules ran on the pilot niches from 27.12.2026 and apply to every
+  niche from 29.12.2026.
 - Captchas and blocks are never bypassed. A shop that blocks the bot is left out for that day.
 - Transient errors are retried a few times with growing pauses, honouring `Retry-After`.
 
 ## What is recorded for every reading (provenance)
 Every daily run writes one row per shop to a provenance file in the private data repository,
-`provenance/<niche>/<day>.csv.gz` (first on the pilot niches, then on all niches). Each price in
+`provenance/<niche>/<day>.csv.gz` (pilot niches from 27.12.2026, every niche run by the
+daily niche process from 29.12.2026). Each price in
 the history has the shop and the exact time of its reading, so it can be matched to that row.
 
 | Column | Meaning |

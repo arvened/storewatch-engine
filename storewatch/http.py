@@ -108,7 +108,8 @@ class HttpClient:
         # strict robots.txt (Eduard «Да, делать», 26.12.2026; pilot niches first): a robots.txt that
         # answers 5xx/429 or cannot be reached means "read nothing today" (RFC 9309 2.3.1.4), and a
         # Crawl-delay is kept in full; a shop asking more than SKIP_CRAWL_DELAY is not read today.
-        self.strict = os.environ.get("STOREWATCH_STRICT_ROBOTS", "") == "1"
+        # on for every niche since 28.12.2026 (Eduard «После ночи 28.12»); STOREWATCH_STRICT_ROBOTS=0 = old mode
+        self.strict = os.environ.get("STOREWATCH_STRICT_ROBOTS", "1") != "0"
         self.robots_stop: dict[str, str] = {}    # store -> why it must not be read today (strict mode)
         self.stop_at: float = 0.0                # unix time; past it every request fails (per-store time cap)
 

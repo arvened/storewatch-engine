@@ -60,14 +60,11 @@ STATUS=0
   # Data provenance (Eduard «Готовь PR», 26.12.2026): one row per store - robots.txt state, its hash,
   # reading method, refused pages. Pilot niches first (PILOT=1), kept OUTSIDE history/ so the archive
   # control, the R2 copy of history and the quarantine never see it.
-  PROV=()
-  if [ "${PILOT:-}" = "1" ]; then
-    # strict robots.txt (Eduard «Да, делать», 26.12.2026), pilot niches first: robots.txt 5xx/429 or
-    # unreachable = shop not read today (RFC 9309); Crawl-delay kept in full, over 60 s = not read today
-    export STOREWATCH_STRICT_ROBOTS=1
-    mkdir -p "$DATA_DIR/provenance/$NICHE"
-    PROV=(--provenance "$DATA_DIR/provenance/$NICHE/$DAY.csv.gz")
-  fi
+  # strict robots.txt is on by default in the engine since 28.12.2026 (robots.txt 5xx/429 or unreachable =
+  # shop not read today, RFC 9309; Crawl-delay kept in full, over 60 s = not read today); after two clean
+  # pilot nights (27-28.12) the provenance record goes to every niche too (Eduard «После ночи 28.12»).
+  mkdir -p "$DATA_DIR/provenance/$NICHE"
+  PROV=(--provenance "$DATA_DIR/provenance/$NICHE/$DAY.csv.gz")
   python -m storewatch run --market "$NICHE" --keep 30 \
     --md "$DATA_DIR/reports/$NICHE/$DAY.md" --json "$DATA_DIR/reports/$NICHE/latest.json" \
     --usage "$DATA_DIR/usage.csv" "${PROV[@]}"
