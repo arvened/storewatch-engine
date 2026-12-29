@@ -10,8 +10,6 @@ on:
   workflow_dispatch:
     inputs:
       topic: {description: "What to search for, e.g. brand + price", required: true}
-  push:   # temporary: registers the workflow before the merge, the job itself is skipped
-    branches: [claude/sweet-planck-c3pzkr]
 permissions:
   contents: read
 env:
