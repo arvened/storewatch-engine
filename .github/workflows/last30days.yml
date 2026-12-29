@@ -4,6 +4,7 @@ name: Last 30 days research (on demand)
 #   research/last30days/<date>-<topic>.md
 # Third-party code (github.com/mvanhorn/last30days-skill) is pinned to one reviewed commit. It runs
 # with an empty environment: no secrets, no keys, no browser cookies, no plugin install, no hooks.
+# LAST30DAYS_ENGINE=python: without it the engine downloads a prebuilt binary that the pin does not cover.
 # The data repo token appears only after the engine has finished.
 # This log is public: the topic is masked and the engine's output goes only to the private report.
 on:
@@ -50,13 +51,14 @@ jobs:
           PY=$(command -v python)
           cd "$RUNNER_TEMP/out"
           rc=0
-          env -i PATH="$PATH" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" HOME="$RUNNER_TEMP/home" LANG=C.UTF-8 \
+          env -i PATH="$PATH" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" HOME="$RUNNER_TEMP/home" LANG=C.UTF-8 LAST30DAYS_ENGINE=python \
             timeout 1500 "$PY" -I "$RUNNER_TEMP/engine/skills/last30days/scripts/last30days.py" \
             --research-only --deep --auto-resolve --web-backend keyless --no-browser-cookies \
             --emit md --output "$RUNNER_TEMP/out/report.md" -- "$(cat "$RUNNER_TEMP/topic.txt")" \
             > /dev/null 2> "$RUNNER_TEMP/out/run.log" || rc=$?
           echo "engine exit=$rc, report bytes=$(stat -c %s report.md 2>/dev/null || echo 0)"
           [ -s report.md ] || { echo "::error::no report from the engine (exit $rc)"; exit 1; }
+          grep -q ': 0 items (unreachable' report.md && echo "::warning::some sources refused this server: an empty report does not mean nobody discusses the topic"
           # what every source answered: without it "nothing found" and "blocked" look the same
           { printf '\n\n---\n## Run log (engine %s, exit %s)\n\n~~~~text\n' "$ENGINE_SHA" "$rc"
             sed 's/\x1b\[[0-9;]*m//g' run.log | tail -n 400
