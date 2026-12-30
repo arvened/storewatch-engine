@@ -1,0 +1,32 @@
+name: Telegram test message
+# One test message to Eduard; runs only on a push to this test branch, never on main.
+on:
+  push:
+    branches: [claude/telegram-test]
+permissions:
+  contents: read
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python3 - <<'P'
+          import json, os, sys, urllib.error, urllib.request
+          t, c = os.environ["TELEGRAM_BOT_TOKEN"], os.environ["TELEGRAM_CHAT_ID"]
+          print("token set:", bool(t), "| token has spaces:", t != t.strip(), "| chat set:", bool(c),
+                "| chat is a number:", c.strip().lstrip("-").isdigit(), "| chat has spaces:", c != c.strip())
+          text = "Проверка связи: EU Price Index подключён к Telegram. Сюда будут приходить сигналы о пропавших магазинах и пропусках в архиве."
+          try:
+              r = urllib.request.Request(f"https://api.telegram.org/bot{t}/sendMessage",
+                                         json.dumps({"chat_id": c, "text": text}).encode(), {"Content-Type": "application/json"})
+              print("delivered:", json.load(urllib.request.urlopen(r, timeout=20)).get("ok"))
+          except urllib.error.HTTPError as e:
+              print("refused:", e.code, json.load(e).get("description")); sys.exit(1)
+          except Exception as e:
+              print("failed:", type(e).__name__); sys.exit(1)
+          P
