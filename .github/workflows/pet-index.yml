@@ -39,8 +39,17 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # 30.12.2026 (Eduard «Да, в ветке»): 29.12 the runner ran out of disk and four runs hit the 1-hour limit,
+    # because every db-* branch (111) was downloaded and kept in git. Now: free the runner's disk first,
+    # check out only status/, pages/ and niches.json of the data repo, download only the databases the
+    # pages use (same set as before minus unused ones), each in a throwaway git folder, and allow 2 hours.
+    timeout-minutes: 120
     steps:
+      - name: Free runner disk (preinstalled tools this job does not use)
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || true
+          df -h / | tail -1
       - uses: actions/checkout@v4
         with:
           path: engine
@@ -49,6 +58,11 @@ jobs:
           repository: ${{ env.DATA_REPO }}
           token: ${{ secrets.DATA_TOKEN }}
           path: data
+          sparse-checkout: |
+            /status/
+            /pages/
+            /niches.json
+          sparse-checkout-cone-mode: false
       - name: Publish gate - archive clean, R2 matched? (checklist 23.12.2026)
         id: gate
         env:
@@ -61,17 +75,40 @@ jobs:
         run: echo "::notice::Pages not rebuilt - ${{ steps.gate.outputs.reason }}. Details in status/latest.md (Архив) and status/history-r2.md."
       - name: Get databases
         if: steps.gate.outputs.ok == 'true'
-        working-directory: data
+        env:
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
         run: |
           set -e
           mkdir -p /tmp/db
-          for n in $(git ls-remote --heads origin | grep 'refs/heads/db-' | sed 's#.*refs/heads/db-##' | grep -vE '^(eu-adult|clients|green|pl-toys|coffee)'); do
-            git fetch -q --depth 1 origin "db-$n:refs/remotes/origin/db-$n"
-            files=$(git ls-tree --name-only "origin/db-$n" | grep '^storewatch.db.gz' | sort)
-            [ -n "$files" ] || continue
-            for f in $files; do git show "origin/db-$n:$f"; done | gunzip > "/tmp/db/$n.db"
+          # only the databases the three pages read: every niche the brand lookup takes (on, not adult,
+          # not the Americas) plus the pet food and beauty countries the page steps pick up (pet-xx,
+          # cosmetics-xx, kbeauty, perfume, not the Americas)
+          NEED=$(python3 - <<'PY'
+          import json, re
+          am = ("us", "br", "mx", "ca", "cl", "co")
+          reg = json.load(open("data/niches.json"))["niches"]
+          need = {n["id"] for n in reg if n.get("on") and not n.get("adult") and n.get("cc") not in am
+                  and not n["id"].startswith(("eu-adult", "clients", "green", "pl-toys"))}
+          print(" ".join(sorted(need)))
+          PY
+          )
+          U="https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git"
+          for n in $(git -C data ls-remote --heads origin | grep 'refs/heads/db-' | sed 's#.*refs/heads/db-##' | grep -vE '^(eu-adult|clients|green|pl-toys|coffee)'); do
+            page=no
+            case "$n" in pet-??|cosmetics-??|kbeauty|perfume) page=yes;; esac
+            case "$n" in *-us|*-br|*-mx|*-ca|*-cl|*-co) page=no;; esac
+            case " $NEED " in *" $n "*) ;; *) [ "$page" = yes ] || continue;; esac
+            G=$(mktemp -d)      # throwaway git folder: the database's git objects are gone right after
+            git -C "$G" init -q
+            git -C "$G" fetch -q --depth 1 "$U" "db-$n"
+            files=$(git -C "$G" ls-tree --name-only FETCH_HEAD | grep '^storewatch.db.gz' | sort || true)
+            if [ -n "$files" ]; then
+              for f in $files; do git -C "$G" show "FETCH_HEAD:$f"; done | gunzip > "/tmp/db/$n.db"
+            fi
+            rm -rf "$G"
           done
           ls -la /tmp/db
+          df -h / | tail -1
       - name: ECB rates
         if: steps.gate.outputs.ok == 'true'
         run: |
