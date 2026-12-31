@@ -47,7 +47,7 @@ APART = ("tiierisch.de",)
 CHAINS = {"koreanbeauty": "koreanbeauty.*", "koreanskincare": "koreanskincare.*", "korean-skincare": "koreanskincare.*",
           "jkbeauty": "jkbeauty.*", "dermaspace": "dermaspace.*"}
 EURO = {"DE", "FR", "IT", "ES", "BE", "NL", "AT", "PT", "IE", "FI", "GR", "LT", "LV", "EE", "SK", "SI", "LU", "HR", "MT", "CY"}
-MULTI = re.compile(r"\b\d+\s*[x×]\s*\d|\d+er[ -]?(pack|set)|\bset\b|\bbundle\b|\bduo\b")
+MULTI = re.compile(r"\b\d+\s*[x×]\s*\d|\d+er[ -]?(pack|set)|\bset\b|\bbundle\b|\bduo\b|sparpaket|fai scorta|\blot de\b|\blote de\b|\bpack de\b|jumbopack")
 INDEX = {"EU Price Index": ("EU Price Index", "eupriceindex.com", "EUR"),
          "Precivista": ("Precivista", "precivista.com", "USD")}
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
@@ -178,6 +178,7 @@ def load(data, brand, niches, sub, day):
                         "was": fnum(r.get("compare_at_price")),
                         "title": title[:110],
                         "variant": "" if vt in ("", "Default Title") else vt[:60],
+                        "multi": bool(MULTI.search(norm(title + " " + vt))),
                         "gtin": gtin(r.get("gtin")),
                         "link": link(url, r.get("handle") or ""),
                     }
@@ -340,7 +341,7 @@ def brand_week(data, brand, niches, market, day):
 def gaps(latest):
     by = defaultdict(list)
     for cty, src, h, r in latest:
-        if cty not in EURO or not r["gtin"] or MULTI.search(norm(r["title"] + " " + r["variant"])):
+        if cty not in EURO or not r["gtin"] or r.get("multi") or MULTI.search(norm(r["title"] + " " + r["variant"])):
             continue
         by[r["gtin"]].append((r["price"], cty, src, h, name(r)))
     res = []
