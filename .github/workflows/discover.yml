@@ -20,6 +20,13 @@ on:
       limit:
         description: "classify: max domains to open (per run)"
         default: "6000"
+      timeout:
+        description: "check: seconds per shop (default 180; slow regions 600)"
+        default: "180"
+      recheck:
+        description: "check: try again the shops whose last check failed"
+        type: boolean
+        default: false
       region:
         description: "new region (decision 21.12.2026): us, br or mx; ca, cl, co, br-wide, mx-wide, us-wide = Precivista niche research (24.12.2026); empty = Europe as before"
         type: choice
@@ -91,6 +98,8 @@ jobs:
         if: steps.step.outputs.step == 'check'
         env:
           ONLY: ${{ github.event.inputs.only }}
+          DISCOVER_CHECK_TIMEOUT: ${{ github.event.inputs.timeout || '180' }}
+          DISCOVER_RECHECK: ${{ github.event.inputs.recheck == 'true' && '1' || '0' }}
         run: |
           R="${{ github.event.inputs.region }}"
           python niche/discover.py check "data/discovery${R:+-$R}" --only "$ONLY"

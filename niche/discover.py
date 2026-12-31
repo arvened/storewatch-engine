@@ -483,7 +483,16 @@ def check(out: Path, only: str, per_niche: int = 80) -> None:
     day = dt.date.today().isoformat()
     jobs = []
     done_f = out / "checked.tsv"
-    done = {l.split("\t")[0] for l in done_f.read_text().splitlines()} if done_f.exists() else set()
+    last: dict[str, str] = {}
+    for l in (done_f.read_text().splitlines() if done_f.exists() else []):
+        p_ = l.split("\t")
+        if len(p_) >= 3:
+            last[p_[0]] = p_[2]
+    # DISCOVER_RECHECK=1: check again the shops whose last check failed (25.12.2026: slow Brazilian shops)
+    recheck = os.environ.get("DISCOVER_RECHECK") == "1"
+    done = {u for u, st in last.items() if st == "ok"} if recheck else set(last)
+    if recheck:
+        print(f"recheck: shops with a failed last check are tried again ({len(last) - len(done)})")
     for f in sorted(out.glob("*.txt")):
         niche = f.stem
         region_dir = out.name.startswith("discovery-")
@@ -509,7 +518,8 @@ def check(out: Path, only: str, per_niche: int = 80) -> None:
         url, line, niche, tgt = job
         try:
             p = subprocess.run([sys.executable, "-m", "storewatch", "check", url], capture_output=True,
-                               text=True, timeout=180, env={**os.environ, "STOREWATCH_BROWSER_PAGES": "15"})
+                               text=True, timeout=int(os.environ.get("DISCOVER_CHECK_TIMEOUT", "180")),
+                               env={**os.environ, "STOREWATCH_BROWSER_PAGES": "15"})
             ok = p.returncode == 0
             facts = " ".join(l.strip() for l in p.stdout.splitlines() if l.startswith(("Платформа", "Товаров")))
         except subprocess.TimeoutExpired:
