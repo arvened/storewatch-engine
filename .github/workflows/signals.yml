@@ -12,6 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       day: {description: "Date YYYY-MM-DD (default today UTC)", required: false}
+      save: {description: "Save the summary to the data repo (no = check run only)", required: false, default: "yes"}
 
 permissions:
   contents: read
@@ -26,7 +27,7 @@ env:
 jobs:
   signals:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,6 +43,7 @@ jobs:
           echo "DAY=$DAY" >> "$GITHUB_ENV"
           python3 engine/tools/signals.py data "$DAY"
       - name: Add one line to status/latest.md
+        if: ${{ inputs.save != 'no' }}
         working-directory: data
         run: |
           LINE=$(cat status/signals/line.txt)
@@ -52,6 +54,7 @@ jobs:
             mv "$f.tmp" "$f"
           done
       - name: Save
+        if: ${{ inputs.save != 'no' }}
         working-directory: data
         run: |
           git config user.name "eupriceindex-bot"
