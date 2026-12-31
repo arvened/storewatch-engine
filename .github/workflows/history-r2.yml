@@ -8,10 +8,17 @@ name: Price history to R2 (changes only) + check
 # with rows and a checksum; a combined copy is status/history-r2-manifest.json.
 # Pilot 21-23.12.2026 on tea and chocolate was clean; from 23.12 all niches (variable HIST_R2_NICHES overrides).
 # Nothing in git is changed or deleted here.
+# Switch 31.12.2026 (Eduard: «Оба», after 25 green runs / 8 clean daily checks 23-30.12): R2 is the main
+# copy of the European price history, git is a copy (the collector still writes the day to git first,
+# archive control, gates and letters read it there; nothing in git is deleted). A git day missing in
+# R2 now fails the run. Sundays rebuild every stored day from R2, not only the last 7.
+# Americas (us/history, Precivista) get the same copy and check under us/hist/ after their own
+# collection; for them git stays the main copy until a week of clean checks and Eduard's word.
+# Days are rebuilt from R2 alone with tools/hist_restore.py. Rollback: git revert of this change.
 
 on:
   workflow_run:
-    workflows: ["Collect all niches"]
+    workflows: ["Collect all niches", "Collect Americas (Precivista)"]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -21,16 +28,23 @@ on:
       verify:
         description: "how many last stored days to rebuild and compare"
         default: "7"
+      region:
+        description: '"eu" (history/) or "us" (us/history/, Americas)'
+        default: "eu"
 
 permissions:
   contents: read
 
 concurrency:
-  group: history-r2
+  # one queue per region, so an Americas run never replaces a waiting European one
+  group: history-r2-${{ (github.event.workflow_run.name == 'Collect Americas (Precivista)' || github.event.inputs.region == 'us') && 'us' || 'eu' }}
   cancel-in-progress: false
 
 env:
   DATA_REPO: ${{ vars.DATA_REPO || format('{0}/storewatch-data', github.repository_owner) }}
+  # region: eu = history/ in R2 hist/ (R2 main copy since 31.12.2026); us = us/history/ in R2 us/hist/ (git main copy)
+  SUB: ${{ (github.event.workflow_run.name == 'Collect Americas (Precivista)' || github.event.inputs.region == 'us') && 'us/' || '' }}
+  PRIMARY: ${{ (github.event.workflow_run.name == 'Collect Americas (Precivista)' || github.event.inputs.region == 'us') && 'git' || 'r2' }}
 
 jobs:
   sync:
@@ -51,11 +65,12 @@ jobs:
           NICHES_IN: ${{ github.event.inputs.niches }}
           NICHES_VAR: ${{ vars.HIST_R2_NICHES }}
         run: |
-          N="${NICHES_IN:-${NICHES_VAR:-all}}"
+          N="${NICHES_IN:-all}"
+          [ -z "$SUB" ] && N="${NICHES_IN:-${NICHES_VAR:-all}}"
           echo "NICHES=$N" >> "$GITHUB_ENV"
           U="https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git"
           git clone -q --depth 1 --filter=blob:none --sparse "$U" data
-          if [ "$N" = "all" ]; then P="/history/ /status/"; else P="/status/"; for n in $N; do P="$P /history/$n/"; done; fi
+          if [ "$N" = "all" ]; then P="/${SUB}history/ /${SUB}status/"; else P="/${SUB}status/"; for n in $N; do P="$P /${SUB}history/$n/"; done; fi
           git -C data sparse-checkout set --no-cone $P
           echo "niches: $(echo $N | wc -w)"
 
@@ -63,15 +78,20 @@ jobs:
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          VERIFY: ${{ github.event.inputs.verify || '7' }}
+          VERIFY_IN: ${{ github.event.inputs.verify }}
         run: |
           set +e
-          python niche/history_r2.py --history data/history --niches "$NICHES" \
-            --out data/status/history-r2.md --verify "$VERIFY" \
-            --manifest-out data/status/history-r2-manifest.json > /dev/null
+          VERIFY="${VERIFY_IN:-7}"
+          # Sundays: rebuild every stored day from R2, not only the last 7 (R2 is the main copy)
+          [ -z "$VERIFY_IN" ] && [ "$(date -u +%u)" = "7" ] && VERIFY=400
+          [ -d "data/${SUB}history" ] || { echo "no ${SUB}history in the data repo yet"; exit 0; }
+          mkdir -p "data/${SUB}status"
+          python niche/history_r2.py --history "data/${SUB}history" --niches "$NICHES" \
+            --out "data/${SUB}status/history-r2.md" --verify "$VERIFY" --primary "$PRIMARY" --prefix "$SUB" \
+            --manifest-out "data/${SUB}status/history-r2-manifest.json" > /dev/null
           rc=$?
-          cp data/status/history-r2.md "data/status/history-r2-$(date -u +%F).md"
-          grep -E "^Итог" data/status/history-r2.md
+          cp "data/${SUB}status/history-r2.md" "data/${SUB}status/history-r2-$(date -u +%F).md"
+          grep -E "^Итог" "data/${SUB}status/history-r2.md"
           echo "RC=$rc" >> "$GITHUB_ENV"
 
       - name: Save the check result (private)
@@ -82,11 +102,13 @@ jobs:
           git config user.name "storewatch-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote set-url origin "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git"
-          git add status/history-r2.md "status/history-r2-$(date -u +%F).md" status/history-r2-manifest.json
+          [ -f "${SUB}status/history-r2.md" ] || exit 0
+          git add "${SUB}status/history-r2.md" "${SUB}status/history-r2-$(date -u +%F).md" "${SUB}status/history-r2-manifest.json"
           git diff --cached --quiet && exit 0
-          git commit -q -m "History in R2: check $(date -u +%FT%H:%MZ)"
+          git commit -q -m "History in R2: check ${SUB:-eu/}$(date -u +%FT%H:%MZ)"
           for i in $(seq 1 10); do git push -q origin HEAD && break; sleep $((RANDOM % 15 + 3)); git pull -q --rebase || { git rebase --abort 2>/dev/null || true; git pull -q --no-rebase --no-edit -X ours || true; }; done
 
       - name: Fail loudly on a mismatch
         run: |
-          [ "${RC:-1}" = "0" ] || { echo "history in R2 does not match git - see status/history-r2.md"; exit 1; }
+          [ -z "$SUB" ] || [ -d "data/${SUB}history" ] || exit 0
+          [ "${RC:-1}" = "0" ] || { echo "history in R2 does not match git or a day is missing in R2 - see ${SUB}status/history-r2.md"; exit 1; }

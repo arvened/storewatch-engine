@@ -5,11 +5,17 @@ For each niche: every day in the git history (history/<niche>/<day>.csv.gz) that
 not have yet is stored as hist/<niche>/base/<day>.csv.gz (full copy: first stored day of
 a month, after a gap, or when the columns change) or hist/<niche>/delta/<day>.csv.gz
 (changes since the previous git day). Then the last --verify days are rebuilt from R2
-alone and compared row by row with the git files. Git stays the main copy until a week
-of clean checks; nothing in git is changed or deleted here.
+alone and compared row by row with the git files. Nothing in git is changed or deleted here.
+
+Switch 31.12.2026 (Eduard: «Оба», after 8 clean daily checks 23-30.12): with --primary r2
+R2 is the main copy of the price history and git is a copy. The collector still writes the
+day to git first (archive control, gates and letters read it there); this job then has to
+get every git day into R2: a day missing in R2 is an error, not a note. Days are rebuilt
+from R2 alone with tools/hist_restore.py. --prefix keeps a region in its own R2 folder
+(Americas: us/ -> us/hist/<niche>/...).
 
     python niche/history_r2.py --history data/history --niches "tea choco" \
-        --out data/status/history-r2.md [--verify 7] [--dry]
+        --out data/status/history-r2.md [--verify 7] [--dry] [--primary r2] [--prefix us/]
 
 R2 goes through niche/r2.sh (keys R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY). Uploads stop
 while R2 would pass 8 GB (free plan 10 GB).
@@ -32,6 +38,7 @@ import history_delta as hd  # noqa: E402
 
 DAY = re.compile(r"^(\d{4}-\d{2}-\d{2})\.csv\.gz$")
 KEY = re.compile(r"hist/([^/]+)/(base|delta)/(\d{4}-\d{2}-\d{2})\.csv\.gz$")
+PREFIX = ""   # R2 folder of a region ("" = Europe, "us/" = Americas); set from --prefix
 R2 = os.environ.get("HIST_R2_SH") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "r2.sh")
 LIMIT = 8_000_000_000
 
@@ -46,7 +53,7 @@ def r2(*args, capture=False):
 def stored(niche):
     """-> {day: (kind, size)} already in R2 for this niche"""
     out = {}
-    res = subprocess.run(["bash", R2, "ls", f"hist/{niche}/"], capture_output=True, text=True)
+    res = subprocess.run(["bash", R2, "ls", f"{PREFIX}hist/{niche}/"], capture_output=True, text=True)
     err = "\n".join(l for l in res.stderr.splitlines() if not l.startswith("R2 http"))  # endpoint probe notes
     if res.returncode != 0 and (res.stdout.strip() or err.strip()):
         raise RuntimeError(f"r2 ls failed: {(err or res.stdout).strip()[-300:]}")
@@ -55,7 +62,7 @@ def stored(niche):
         parts = line.split()
         if len(parts) >= 4:
             m = KEY.search(parts[-1])
-            if m and m.group(1) == niche:
+            if m and m.group(1) == niche and parts[-1].startswith(f"{PREFIX}hist/"):
                 out[m.group(3)] = (m.group(2), int(parts[2]))
     return out
 
@@ -77,7 +84,7 @@ def count_rows(path):
 def load_manifest(niche, tmp):
     """hist/<niche>/manifest.json: one entry per stored day (kind, bytes, sha256, rows)"""
     local = os.path.join(tmp, f"{niche}-manifest.json")
-    res = subprocess.run(["bash", R2, "get", f"hist/{niche}/manifest.json", local], capture_output=True, text=True)
+    res = subprocess.run(["bash", R2, "get", f"{PREFIX}hist/{niche}/manifest.json", local], capture_output=True, text=True)
     if res.returncode != 0 or not os.path.exists(local):
         return {"niche": niche, "days": {}}
     with open(local, encoding="utf-8") as f:
@@ -110,7 +117,7 @@ def plan_kind(day, prev_git, prev_stored):
     return "delta"
 
 
-def sync_niche(niche, folder, verify, dry, total, tmp, manifests):
+def sync_niche(niche, folder, verify, dry, total, tmp, manifests, primary="git"):
     days = git_days(folder)
     have = stored(niche)
     man = {"niche": niche, "days": {}} if dry else load_manifest(niche, tmp)
@@ -150,7 +157,7 @@ def sync_niche(niche, folder, verify, dry, total, tmp, manifests):
             notes.append(f"R2 LIMIT: {day} and later not stored")
             break
         if not dry:
-            r2("put", out, f"hist/{niche}/{kind}/{day}.csv.gz")
+            r2("put", out, f"{PREFIX}hist/{niche}/{kind}/{day}.csv.gz")
         mdays[day] = dict(kind=kind, bytes=size, sha256=content_sha(out), rows=count_rows(src),
                           src_sha256=content_sha(src),
                           stored_at=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"))
@@ -163,7 +170,7 @@ def sync_niche(niche, folder, verify, dry, total, tmp, manifests):
     for d, (kind, size) in sorted(have.items()):
         if d not in mdays and not dry:
             local = os.path.join(tmp, f"{niche}-{d}.m.csv.gz")
-            r2("get", f"hist/{niche}/{kind}/{d}.csv.gz", local)
+            r2("get", f"{PREFIX}hist/{niche}/{kind}/{d}.csv.gz", local)
             src = os.path.join(folder, f"{d}.csv.gz")
             mdays[d] = dict(kind=kind, bytes=size, sha256=content_sha(local),
                             rows=count_rows(src) if os.path.exists(src) else None, stored_at=None)
@@ -176,7 +183,7 @@ def sync_niche(niche, folder, verify, dry, total, tmp, manifests):
         header = rows = times = None
         for d in chain_days[start:]:
             local = os.path.join(tmp, f"{niche}-{d}.r2.csv.gz")
-            r2("get", f"hist/{niche}/{have[d][0]}/{d}.csv.gz", local)
+            r2("get", f"{PREFIX}hist/{niche}/{have[d][0]}/{d}.csv.gz", local)
             if mdays.get(d, {}).get("sha256") not in (None, content_sha(local)):
                 bad.append(f"{d} (sum differs from manifest)")
             try:
@@ -197,10 +204,13 @@ def sync_niche(niche, folder, verify, dry, total, tmp, manifests):
         mpath = os.path.join(tmp, f"{niche}-manifest.json")
         with open(mpath, "w", encoding="utf-8") as f:
             json.dump(man, f, ensure_ascii=False, indent=1, sort_keys=True)
-        r2("put", mpath, f"hist/{niche}/manifest.json")
+        r2("put", mpath, f"{PREFIX}hist/{niche}/manifest.json")
     manifests[niche] = man
     if missing_days:
-        notes.append(f"нет в R2: {', '.join(missing_days[:5])}{' …' if len(missing_days) > 5 else ''}")
+        txt = f"нет в R2: {', '.join(missing_days[:5])}{' …' if len(missing_days) > 5 else ''}"
+        notes.append(txt)
+        if primary == "r2" and not dry:
+            bad.append(txt)   # R2 is the main copy: a day that did not get there is a failure
     size_r2 = sum(s for _, s in have.values())
     return dict(niche=niche, git=len(days), r2=len(have), new=new, checked=checked, bad=bad,
                 bases=sum(1 for k, _ in have.values() if k == "base"), r2_bytes=size_r2,
@@ -216,7 +226,11 @@ def main(argv=None):
     ap.add_argument("--verify", type=int, default=7, help="check the last N stored days (0 = none)")
     ap.add_argument("--dry", action="store_true", help="plan only, no R2 calls")
     ap.add_argument("--manifest-out", default="", help="combined manifest copy (json) for the private repo")
+    ap.add_argument("--primary", choices=["git", "r2"], default="git", help="which copy is the main one (r2 from 31.12.2026)")
+    ap.add_argument("--prefix", default="", help='R2 folder of a region, e.g. "us/"')
     a = ap.parse_args(argv)
+    global PREFIX
+    PREFIX = a.prefix
     names = (sorted(n for n in os.listdir(a.history) if os.path.isdir(os.path.join(a.history, n)))
              if a.niches.strip() == "all" else a.niches.split())
     total = [0 if a.dry else int(r2("total", capture=True).strip() or 0)]
@@ -228,12 +242,14 @@ def main(argv=None):
                 res.append(dict(niche=n, error="no history folder"))
                 continue
             try:
-                res.append(sync_niche(n, folder, a.verify, a.dry, total, tmp, manifests))
+                res.append(sync_niche(n, folder, a.verify, a.dry, total, tmp, manifests, a.primary))
             except Exception as exc:  # one niche must not stop the others
                 res.append(dict(niche=n, error=f"{type(exc).__name__}: {str(exc)[:200]}"))
     today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     lines = [f"# История цен в R2 (только изменения) — проверка {today}", "",
-             "Git остаётся основной копией. «Совпало» = день, собранный только из R2, равен файлу в git строка в строку.", "",
+             ("R2 — основная копия истории, git — копия (переключение 31.12.2026); день, не попавший в R2, — ошибка."
+              if a.primary == "r2" else "Git остаётся основной копией.")
+             + " «Совпало» = день, собранный только из R2, равен файлу в git строка в строку.", "",
              "| Ниша | Дней в git | Дней в R2 | Новых | Проверено | Совпало | Расхождения | Git, МБ | R2, МБ | Сжатие |",
              "|---|---|---|---|---|---|---|---|---|---|"]
     clean = True
